@@ -1,0 +1,691 @@
+"""Model 1: train an NC-only regression model for total machining time.
+
+실행 순서
+---------
+1) 최신 매칭 Target과 학습용 CSV를 먼저 생성한다.
+
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\02_target\\build_target_with_process.py"
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\04_features\\build_training_dataset.py"
+
+2) 전체 작업번호 폴더를 합쳐 이 파일로 모델을 학습한다.
+
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --analysis-root "C:\\Users\\admin\\Desktop\\toolpath\\분석 데이터"
+
+특정 작업번호 하나만 학습하려면:
+
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --dataset "C:\\Users\\admin\\Desktop\\toolpath\\분석 데이터\\model1\\datasets\\model1_training_26M2270D_F03.csv"
+
+기본 모델
+---------
+- 입력: NC 파일에서 추출한 수치형 Feature
+- Target: model1_training_<작업번호>.csv의 target_seconds
+  (현재 build_training_dataset.py 설정에서는 cut_seconds_total)
+- 모델: 평균·중앙값 기준, Ridge, ElasticNet, ExtraTrees 회귀를 비교
+- 검증: seed가 고정된 5-Fold 교차검증
+- 기본적으로 program_id, program_file, 공정 코드 같은 식별자는 입력에서 제외
+
+추가 모델은 scikit-learn이 필요하다.
+
+   python -m pip install scikit-learn
+
+주요 결과 파일
+--------------
+- model1_cut_seconds_total_ridge.pkl: 전체 데이터로 재학습한 Ridge 모델
+- model1_cut_seconds_total_elasticnet.pkl: 전체 데이터로 재학습한 ElasticNet 모델
+- model1_cut_seconds_total_extra_trees.pkl: 전체 데이터로 재학습한 ExtraTrees 모델
+- model1_cut_seconds_total_metrics.csv: 교차검증 성능
+- model1_cut_seconds_total_cv_predictions.csv: Fold별 실제값·예측값
+- model1_cut_seconds_total_coefficients.csv: Ridge 계수
+- model1_cut_seconds_total_elasticnet_coefficients.csv: ElasticNet 계수
+- model1_cut_seconds_total_extra_trees_importances.csv: ExtraTrees 변수 중요도
+- model1_cut_seconds_total_config.json: 학습 설정과 사용 Feature
+
+공정 폴더를 범주형 Feature로 추가하려면 다음 옵션을 사용한다.
+
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --include-process
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import pickle
+import random
+import sys
+from pathlib import Path
+
+
+CODE_ROOT = Path(__file__).resolve().parents[1]
+if str(CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(CODE_ROOT))
+
+DEFAULT_ANALYSIS_ROOT = CODE_ROOT.parent / "분석 데이터"
+DEFAULT_OUTPUT_DIR = DEFAULT_ANALYSIS_ROOT / "model1" / "models"
+DEFAULT_MODEL = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_ridge.pkl"
+DEFAULT_METRICS = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_metrics.csv"
+DEFAULT_PREDICTIONS = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_cv_predictions.csv"
+DEFAULT_COEFFICIENTS = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_coefficients.csv"
+DEFAULT_CONFIG = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_config.json"
+
+# 식별자와 Target은 모델 입력에서 제외한다. process_folder_code는 순서가 없는 범주값이므로 제외한다.
+IDENTIFIER_FIELDS = {
+    "program_file",
+    "program_id",
+    "process_folder",
+    "target_seconds",
+    "process_folder_code",
+}
+
+
+def to_float(value):
+    """Convert a CSV value to a finite float or None."""
+    try:
+        number = float(str(value or "").strip())
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def read_dataset(path, target_column):
+    """Read the training CSV and validate the target column."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"Training dataset not found: {path}")
+    with path.open("r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh)
+        fields = reader.fieldnames or []
+        if target_column not in fields:
+            raise ValueError(f"Training dataset missing target column: {target_column}")
+        rows = list(reader)
+    if not rows:
+        raise ValueError("Training dataset is empty")
+    return fields, rows
+
+
+def discover_training_datasets(analysis_root):
+    """Find work-order training CSVs in the shared Model 1 dataset folder."""
+    root = Path(analysis_root)
+    return sorted(
+        path
+        for path in (root / "model1" / "datasets").glob("model1_training_*.csv")
+        if path.is_file()
+    )
+
+
+def work_order_from_dataset_path(path):
+    """Extract the work-order name from a suffixed training filename."""
+    stem = Path(path).stem
+    prefix = "model1_training_"
+    return stem[len(prefix):] if stem.startswith(prefix) else stem
+
+
+def load_training_datasets(paths, target_column):
+    """Load and combine training CSVs while retaining each work-order name."""
+    combined_fields = []
+    combined_rows = []
+    for path in paths:
+        fields, rows = read_dataset(path, target_column)
+        for field in fields:
+            if field not in combined_fields:
+                combined_fields.append(field)
+        work_order = work_order_from_dataset_path(path)
+        for row in rows:
+            row["_work_order"] = work_order
+        combined_rows.extend(rows)
+    if not combined_rows:
+        raise ValueError("No training rows were found")
+    return combined_fields, combined_rows
+
+
+def build_feature_matrix(rows, fields, target_column, include_process):
+    """Build numeric NC features and optional one-hot process features."""
+    numeric_fields = []
+    for field in fields:
+        if field in IDENTIFIER_FIELDS or field == target_column:
+            continue
+        if any(to_float(row.get(field)) is not None for row in rows):
+            numeric_fields.append(field)
+
+    process_values = []
+    if include_process:
+        process_values = sorted({str(row.get("process_folder") or "UNKNOWN").strip() or "UNKNOWN" for row in rows})
+
+    feature_names = list(numeric_fields) + [f"process_folder={value}" for value in process_values]
+    matrix = []
+    targets = []
+    metadata = []
+    for row in rows:
+        values = [to_float(row.get(field)) for field in numeric_fields]
+        if include_process:
+            process = str(row.get("process_folder") or "UNKNOWN").strip() or "UNKNOWN"
+            values.extend(1.0 if process == value else 0.0 for value in process_values)
+        target = to_float(row.get(target_column))
+        if target is None or target < 0:
+            continue
+        matrix.append(values)
+        targets.append(target)
+        metadata.append(
+            {
+                "program_id": row.get("program_id", ""),
+                "program_file": row.get("program_file", ""),
+                "process_folder": row.get("process_folder", ""),
+                "work_order": row.get("_work_order", ""),
+            }
+        )
+
+    if not matrix or not feature_names:
+        raise ValueError("No usable feature rows or columns were found")
+    return feature_names, matrix, targets, metadata
+
+
+def median(values):
+    """Return the median of a non-empty numeric list."""
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def fit_preprocessor(matrix):
+    """Fit median imputation and standardization on training rows only."""
+    column_count = len(matrix[0])
+    medians = []
+    means = []
+    scales = []
+    for column in range(column_count):
+        observed = [row[column] for row in matrix if row[column] is not None]
+        fill = median(observed) if observed else 0.0
+        filled = [value if value is not None else fill for value in observed]
+        mean = sum(filled) / len(filled) if filled else 0.0
+        variance = sum((value - mean) ** 2 for value in filled) / len(filled) if filled else 0.0
+        scale = math.sqrt(variance) or 1.0
+        medians.append(fill)
+        means.append(mean)
+        scales.append(scale)
+    return {"medians": medians, "means": means, "scales": scales}
+
+
+def transform_matrix(matrix, preprocessor):
+    """Impute and standardize a feature matrix with a fitted preprocessor."""
+    medians = preprocessor["medians"]
+    means = preprocessor["means"]
+    scales = preprocessor["scales"]
+    transformed = []
+    for row in matrix:
+        transformed.append(
+            [
+                ((value if value is not None else medians[index]) - means[index]) / scales[index]
+                for index, value in enumerate(row)
+            ]
+        )
+    return transformed
+
+
+def solve_linear_system(matrix, vector):
+    """Solve a regularized linear system using Gaussian elimination."""
+    size = len(vector)
+    augmented = [list(matrix[row]) + [vector[row]] for row in range(size)]
+    for column in range(size):
+        pivot = max(range(column, size), key=lambda row: abs(augmented[row][column]))
+        if abs(augmented[pivot][column]) < 1e-12:
+            raise ValueError("Ridge system is singular")
+        augmented[column], augmented[pivot] = augmented[pivot], augmented[column]
+        pivot_value = augmented[column][column]
+        augmented[column] = [value / pivot_value for value in augmented[column]]
+        for row in range(size):
+            if row == column:
+                continue
+            factor = augmented[row][column]
+            if factor == 0:
+                continue
+            augmented[row] = [
+                current - factor * pivot_value
+                for current, pivot_value in zip(augmented[row], augmented[column])
+            ]
+    return [augmented[row][-1] for row in range(size)]
+
+
+def fit_ridge(matrix, targets, alpha):
+    """Fit a ridge regression model with an unregularized intercept."""
+    feature_count = len(matrix[0])
+    size = feature_count + 1
+    gram = [[0.0] * size for _ in range(size)]
+    cross = [0.0] * size
+    for row, target in zip(matrix, targets):
+        values = [1.0] + row
+        for left in range(size):
+            cross[left] += values[left] * target
+            for right in range(size):
+                gram[left][right] += values[left] * values[right]
+    for index in range(1, size):
+        gram[index][index] += alpha
+    return solve_linear_system(gram, cross)
+
+
+def predict(matrix, coefficients):
+    """Predict target values from a fitted intercept and coefficients."""
+    return [coefficients[0] + sum(value * coefficient for value, coefficient in zip(row, coefficients[1:])) for row in matrix]
+
+
+def load_sklearn_models():
+    """Load ElasticNet and ExtraTrees classes with a clear dependency error."""
+    try:
+        from sklearn.ensemble import ExtraTreesRegressor
+        from sklearn.linear_model import ElasticNet
+    except ImportError as exc:
+        raise RuntimeError(
+            "ElasticNet과 ExtraTrees를 사용하려면 scikit-learn을 설치하세요: "
+            "python -m pip install scikit-learn"
+        ) from exc
+    return ElasticNet, ExtraTreesRegressor
+
+
+def regression_metrics(actual, predicted):
+    """Calculate absolute, percentage and R-squared regression metrics."""
+    errors = [prediction - target for target, prediction in zip(actual, predicted)]
+    mae = sum(abs(error) for error in errors) / len(errors)
+    rmse = math.sqrt(sum(error * error for error in errors) / len(errors))
+    mean_actual = sum(actual) / len(actual)
+    total_sum = sum((target - mean_actual) ** 2 for target in actual)
+    r2 = 1.0 - sum(error * error for error in errors) / total_sum if total_sum else None
+    nonzero_actual = [
+        (target, prediction)
+        for target, prediction in zip(actual, predicted)
+        if abs(target) > 1e-12
+    ]
+    mape = (
+        sum(abs((prediction - target) / target) for target, prediction in nonzero_actual)
+        / len(nonzero_actual)
+        * 100.0
+        if nonzero_actual
+        else None
+    )
+    smape_terms = [
+        2.0 * abs(prediction - target) / (abs(target) + abs(prediction))
+        for target, prediction in zip(actual, predicted)
+        if abs(target) + abs(prediction) > 1e-12
+    ]
+    smape = sum(smape_terms) / len(smape_terms) * 100.0 if smape_terms else None
+    actual_total = sum(abs(target) for target in actual)
+    wape = sum(abs(error) for error in errors) / actual_total * 100.0 if actual_total else None
+    return {
+        "mae_seconds": mae,
+        "rmse_seconds": rmse,
+        "mape_percent": mape,
+        "smape_percent": smape,
+        "wape_percent": wape,
+        "r2": r2,
+    }
+
+
+def make_folds(row_count, fold_count, seed):
+    """Create deterministic shuffled validation folds."""
+    indices = list(range(row_count))
+    random.Random(seed).shuffle(indices)
+    fold_count = min(fold_count, row_count)
+    return [indices[start::fold_count] for start in range(fold_count)]
+
+
+def evaluate_cv(matrix, targets, metadata, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed):
+    """Evaluate baselines, Ridge, ElasticNet and ExtraTrees with shuffled K-fold validation."""
+    ElasticNet, ExtraTreesRegressor = load_sklearn_models()
+    all_indices = set(range(len(targets)))
+    predictions = []
+    folds_data = make_folds(len(targets), folds, seed)
+    for fold_number, validation_indices in enumerate(folds_data, start=1):
+        train_indices = sorted(all_indices - set(validation_indices))
+        train_matrix = [matrix[index] for index in train_indices]
+        validation_matrix = [matrix[index] for index in validation_indices]
+        train_targets = [targets[index] for index in train_indices]
+        validation_targets = [targets[index] for index in validation_indices]
+        preprocessor = fit_preprocessor(train_matrix)
+        scaled_train = transform_matrix(train_matrix, preprocessor)
+        scaled_validation = transform_matrix(validation_matrix, preprocessor)
+        # Fold별 학습 데이터로만 전처리하여 검증 데이터 정보가 학습에 섞이지 않게 한다.
+        coefficients = fit_ridge(scaled_train, train_targets, alpha)
+        ridge_predictions = predict(scaled_validation, coefficients)
+        elasticnet = ElasticNet(
+            alpha=elasticnet_alpha,
+            l1_ratio=l1_ratio,
+            max_iter=20000,
+            random_state=seed,
+        )
+        elasticnet.fit(scaled_train, train_targets)
+        elasticnet_predictions = elasticnet.predict(scaled_validation).tolist()
+        extra_trees = ExtraTreesRegressor(
+            n_estimators=extra_trees_estimators,
+            min_samples_leaf=extra_trees_min_samples_leaf,
+            max_features=1.0,
+            random_state=seed,
+            n_jobs=-1,
+        )
+        extra_trees.fit(scaled_train, train_targets)
+        extra_trees_predictions = extra_trees.predict(scaled_validation).tolist()
+        mean_prediction = sum(train_targets) / len(train_targets)
+        median_prediction = median(train_targets)
+        for index, actual, ridge_prediction, elasticnet_prediction, extra_trees_prediction in zip(
+            validation_indices,
+            validation_targets,
+            ridge_predictions,
+            elasticnet_predictions,
+            extra_trees_predictions,
+        ):
+            predictions.append(
+                {
+                    **metadata[index],
+                    "fold": fold_number,
+                    "actual_seconds": actual,
+                    "baseline_mean_seconds": mean_prediction,
+                    "baseline_median_seconds": median_prediction,
+                    "ridge_seconds": ridge_prediction,
+                    "elasticnet_seconds": elasticnet_prediction,
+                    "extra_trees_seconds": extra_trees_prediction,
+                }
+            )
+
+    return predictions
+
+
+def write_csv(path, fieldnames, rows):
+    """Write rows to a UTF-8 CSV file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions_path, coefficients_path, config_path, target_column, include_process, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed):
+    """Train and evaluate the total-machining-time Model 1 PoC."""
+    fields, rows = load_training_datasets(dataset_paths, target_column)
+    feature_names, matrix, targets, metadata = build_feature_matrix(rows, fields, target_column, include_process)
+    if len(targets) < 3:
+        raise ValueError("At least three valid training rows are required")
+
+    cv_predictions = evaluate_cv(
+        matrix,
+        targets,
+        metadata,
+        folds,
+        alpha,
+        elasticnet_alpha,
+        l1_ratio,
+        extra_trees_estimators,
+        extra_trees_min_samples_leaf,
+        seed,
+    )
+    metric_rows = []
+    for model_name, prediction_field in [
+        ("baseline_mean", "baseline_mean_seconds"),
+        ("baseline_median", "baseline_median_seconds"),
+        ("ridge", "ridge_seconds"),
+        ("elasticnet", "elasticnet_seconds"),
+        ("extra_trees", "extra_trees_seconds"),
+    ]:
+        actual = [row["actual_seconds"] for row in cv_predictions]
+        predicted = [row[prediction_field] for row in cv_predictions]
+        metrics = regression_metrics(actual, predicted)
+        metric_rows.append(
+            {
+                "model": model_name,
+                "evaluation": "shuffled_kfold_cv",
+                "rows": len(actual),
+                "folds": min(folds, len(targets)),
+                "mae_seconds": metrics["mae_seconds"],
+                "mae_minutes": metrics["mae_seconds"] / 60.0,
+                "rmse_seconds": metrics["rmse_seconds"],
+                "rmse_minutes": metrics["rmse_seconds"] / 60.0,
+                "mape_percent": metrics["mape_percent"],
+                "smape_percent": metrics["smape_percent"],
+                "wape_percent": metrics["wape_percent"],
+                "r2": metrics["r2"],
+            }
+        )
+
+    # 성능 평가 후 전체 학습 데이터로 최종 배포 모델을 다시 학습한다.
+    final_preprocessor = fit_preprocessor(matrix)
+    scaled_matrix = transform_matrix(matrix, final_preprocessor)
+    final_coefficients = fit_ridge(scaled_matrix, targets, alpha)
+    ElasticNet, ExtraTreesRegressor = load_sklearn_models()
+    final_elasticnet = ElasticNet(
+        alpha=elasticnet_alpha,
+        l1_ratio=l1_ratio,
+        max_iter=20000,
+        random_state=seed,
+    )
+    final_elasticnet.fit(scaled_matrix, targets)
+    final_extra_trees = ExtraTreesRegressor(
+        n_estimators=extra_trees_estimators,
+        min_samples_leaf=extra_trees_min_samples_leaf,
+        max_features=1.0,
+        random_state=seed,
+        n_jobs=-1,
+    )
+    final_extra_trees.fit(scaled_matrix, targets)
+    model_payload = {
+        "model_type": "ridge",
+        "target_column": target_column,
+        "feature_names": feature_names,
+        "preprocessor": final_preprocessor,
+        "coefficients": final_coefficients,
+        "include_process": include_process,
+        "alpha": alpha,
+    }
+
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    with model_path.open("wb") as fh:
+        pickle.dump(model_payload, fh)
+
+    elasticnet_model_path = output_dir / "model1_cut_seconds_total_elasticnet.pkl"
+    with elasticnet_model_path.open("wb") as fh:
+        pickle.dump(
+            {
+                "model_type": "elasticnet",
+                "target_column": target_column,
+                "feature_names": feature_names,
+                "preprocessor": final_preprocessor,
+                "model": final_elasticnet,
+                "include_process": include_process,
+                "alpha": elasticnet_alpha,
+                "l1_ratio": l1_ratio,
+            },
+            fh,
+        )
+
+    extra_trees_model_path = output_dir / "model1_cut_seconds_total_extra_trees.pkl"
+    with extra_trees_model_path.open("wb") as fh:
+        pickle.dump(
+            {
+                "model_type": "extra_trees",
+                "target_column": target_column,
+                "feature_names": feature_names,
+                "preprocessor": final_preprocessor,
+                "model": final_extra_trees,
+                "include_process": include_process,
+                "n_estimators": extra_trees_estimators,
+                "min_samples_leaf": extra_trees_min_samples_leaf,
+            },
+            fh,
+        )
+
+    write_csv(
+        metrics_path,
+        [
+            "model",
+            "evaluation",
+            "rows",
+            "folds",
+            "mae_seconds",
+            "mae_minutes",
+            "rmse_seconds",
+            "rmse_minutes",
+            "mape_percent",
+            "smape_percent",
+            "wape_percent",
+            "r2",
+        ],
+        metric_rows,
+    )
+    write_csv(
+        predictions_path,
+        [
+            "work_order",
+            "program_id",
+            "program_file",
+            "process_folder",
+            "fold",
+            "actual_seconds",
+            "baseline_mean_seconds",
+            "baseline_median_seconds",
+            "ridge_seconds",
+            "elasticnet_seconds",
+            "extra_trees_seconds",
+        ],
+        cv_predictions,
+    )
+    write_csv(
+        coefficients_path,
+        ["feature", "coefficient", "absolute_coefficient"],
+        sorted(
+            [
+                {
+                    "feature": feature,
+                    "coefficient": coefficient,
+                    "absolute_coefficient": abs(coefficient),
+                }
+                for feature, coefficient in zip(feature_names, final_coefficients[1:])
+            ],
+            key=lambda row: row["absolute_coefficient"],
+            reverse=True,
+        ),
+    )
+    elasticnet_coefficients_path = output_dir / "model1_cut_seconds_total_elasticnet_coefficients.csv"
+    write_csv(
+        elasticnet_coefficients_path,
+        ["feature", "coefficient", "absolute_coefficient"],
+        sorted(
+            [
+                {
+                    "feature": feature,
+                    "coefficient": coefficient,
+                    "absolute_coefficient": abs(coefficient),
+                }
+                for feature, coefficient in zip(feature_names, final_elasticnet.coef_)
+            ],
+            key=lambda row: row["absolute_coefficient"],
+            reverse=True,
+        ),
+    )
+    extra_trees_importances_path = output_dir / "model1_cut_seconds_total_extra_trees_importances.csv"
+    write_csv(
+        extra_trees_importances_path,
+        ["feature", "importance"],
+        sorted(
+            [
+                {"feature": feature, "importance": importance}
+                for feature, importance in zip(feature_names, final_extra_trees.feature_importances_)
+            ],
+            key=lambda row: row["importance"],
+            reverse=True,
+        ),
+    )
+    config = {
+        "datasets": [str(path) for path in dataset_paths],
+        "work_orders": sorted({work_order_from_dataset_path(path) for path in dataset_paths}),
+        "target_column": target_column,
+        "rows": len(targets),
+        "feature_count": len(feature_names),
+        "features": feature_names,
+        "include_process": include_process,
+        "folds": min(folds, len(targets)),
+        "alpha": alpha,
+        "elasticnet_alpha": elasticnet_alpha,
+        "elasticnet_l1_ratio": l1_ratio,
+        "extra_trees_estimators": extra_trees_estimators,
+        "extra_trees_min_samples_leaf": extra_trees_min_samples_leaf,
+        "seed": seed,
+    }
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"rows={len(targets)}")
+    print(f"datasets={len(dataset_paths)}")
+    print(f"work_orders={', '.join(sorted({work_order_from_dataset_path(path) for path in dataset_paths}))}")
+    print(f"features={len(feature_names)}")
+    print(f"target={target_column}")
+    print(f"model={model_path}")
+    print(f"metrics={metrics_path}")
+    print(f"predictions={predictions_path}")
+    print(f"coefficients={coefficients_path}")
+    print(f"elasticnet_model={elasticnet_model_path}")
+    print(f"extra_trees_model={extra_trees_model_path}")
+    print(f"elasticnet_coefficients={elasticnet_coefficients_path}")
+    print(f"extra_trees_importances={extra_trees_importances_path}")
+
+
+def main():
+    """Parse arguments and train Model 1."""
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--analysis-root", type=Path, default=DEFAULT_ANALYSIS_ROOT, help="작업번호 폴더들이 있는 분석 데이터 루트")
+    parser.add_argument("--dataset", type=Path, default=None, help="단일 model1_training_<작업번호>.csv 경로. 지정하면 analysis-root 탐색을 사용하지 않음")
+    parser.add_argument("--output-dir", type=Path, default=None, help="모델 결과 저장 폴더")
+    parser.add_argument("--model", type=Path, default=None)
+    parser.add_argument("--metrics", type=Path, default=None)
+    parser.add_argument("--predictions", type=Path, default=None)
+    parser.add_argument("--coefficients", type=Path, default=None)
+    parser.add_argument("--config", type=Path, default=None)
+    parser.add_argument("--target-column", default="target_seconds")
+    parser.add_argument("--include-process", action="store_true")
+    parser.add_argument("--folds", type=int, default=5)
+    parser.add_argument("--alpha", type=float, default=10.0)
+    parser.add_argument("--elasticnet-alpha", type=float, default=0.1)
+    parser.add_argument("--l1-ratio", type=float, default=0.5, help="ElasticNet의 L1 비율(0=Ridge, 1=Lasso)")
+    parser.add_argument("--extra-trees-estimators", type=int, default=300)
+    parser.add_argument("--extra-trees-min-samples-leaf", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+
+    if args.dataset:
+        dataset_paths = [args.dataset]
+        default_output_dir = args.dataset.parents[1] / "models" / work_order_from_dataset_path(args.dataset)
+    else:
+        dataset_paths = discover_training_datasets(args.analysis_root)
+        if not dataset_paths:
+            raise FileNotFoundError(
+                f"학습용 CSV를 찾지 못했습니다: {args.analysis_root}/model1/datasets/model1_training_*.csv"
+            )
+        default_output_dir = args.analysis_root / "model1" / "models"
+
+    output_dir = args.output_dir or default_output_dir
+    model_path = args.model or output_dir / "model1_cut_seconds_total_ridge.pkl"
+    metrics_path = args.metrics or output_dir / "model1_cut_seconds_total_metrics.csv"
+    predictions_path = args.predictions or output_dir / "model1_cut_seconds_total_cv_predictions.csv"
+    coefficients_path = args.coefficients or output_dir / "model1_cut_seconds_total_coefficients.csv"
+    config_path = args.config or output_dir / "model1_cut_seconds_total_config.json"
+    train_model(
+        dataset_paths,
+        output_dir,
+        model_path,
+        metrics_path,
+        predictions_path,
+        coefficients_path,
+        config_path,
+        args.target_column,
+        args.include_process,
+        args.folds,
+        args.alpha,
+        args.elasticnet_alpha,
+        args.l1_ratio,
+        args.extra_trees_estimators,
+        args.extra_trees_min_samples_leaf,
+        args.seed,
+    )
+
+
+if __name__ == "__main__":
+    main()
