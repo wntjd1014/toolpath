@@ -7,6 +7,9 @@
 
 각 단계는 실행 전에 Y/N을 묻습니다. N은 해당 단계만 건너뛰고 다음 단계로 이동하며,
 Q는 전체 실행을 중단합니다. 기존 산출물은 각 기존 코드의 동작에 따라 덮어써질 수 있습니다.
+
+Model 2 데이터셋 생성과 학습 단계는 준비된 전체 작업번호를 통합합니다. 따라서 각 작업번호의
+Model 1 학습 CSV와 acceleration_features.csv를 먼저 생성해야 합니다.
 """
 
 from __future__ import annotations
@@ -36,11 +39,13 @@ class Stage:
     command: list[str]
     inputs: list[Path]
     outputs: list[Path]
+    phase: str = "preprocessing"
 
 
 def ask_to_run(stage: Stage, index: int, total: int) -> str:
     """Ask whether the user wants to run, skip, or stop a stage."""
-    print(f"\n[{index}/{total}] {stage.name}")
+    phase_label = "전처리" if stage.phase == "preprocessing" else "모델링"
+    print(f"\n[{index}/{total}] [{phase_label}] {stage.name}")
     print(f"  코드: {stage.script}")
     print("  입력:")
     for path in stage.inputs:
@@ -66,8 +71,21 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
     analysis_root = paths.analysis_root
     runtime_csv = paths.runtime_csv_root
     preprocessing_root = analysis_root / "preprocessing"
+    analysis_base_root = work_root / "분석 데이터"
     features_root = paths.model_root / "features"
     datasets_root = paths.model_root / "datasets"
+    model2_datasets_root = analysis_base_root / "model2" / "datasets"
+
+    work_orders = sorted(
+        path.name
+        for path in (work_root / "data").iterdir()
+        if path.is_dir() and any(path.rglob("compact_results.json"))
+    )
+    model1_training_inputs = [datasets_root / f"model1_training_{work_order}.csv" for work_order in work_orders]
+    acceleration_inputs = [
+        analysis_base_root / work_order / "feature_engineering" / "acceleration_features.csv"
+        for work_order in work_orders
+    ]
 
     target = preprocessing_root / "program_machining_time.csv"
     target_with_process = preprocessing_root / "program_machining_time_with_process.csv"
@@ -199,7 +217,7 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
             [training],
         ),
         Stage(
-            "전처리 통계 생성",
+            "Feature 및 학습 데이터 통계 생성",
             code_root / "04_features" / "build_preprocessing_statistics.py",
             [
                 sys.executable,
@@ -211,6 +229,49 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
             ],
             [parsed_root, target_with_process, features, training],
             [analysis_root / "통계" / "전처리_요약통계.csv", analysis_root / "통계" / "공정별_요약통계.csv"],
+        ),
+        Stage(
+            "Model 1 전체 학습",
+            code_root / "05_model" / "train_model1.py",
+            [
+                sys.executable,
+                str(code_root / "05_model" / "train_model1.py"),
+                "--analysis-root",
+                str(analysis_base_root),
+            ],
+            model1_training_inputs,
+            [analysis_base_root / "model1" / "models" / "model1_N"],
+            phase="model",
+        ),
+        Stage(
+            "Model 2 학습 데이터 생성",
+            code_root / "06_feature_engineering" / "build_model2_training_dataset.py",
+            [
+                sys.executable,
+                str(code_root / "06_feature_engineering" / "build_model2_training_dataset.py"),
+                "--analysis-root",
+                str(analysis_base_root),
+                "--output-root",
+                str(model2_datasets_root),
+            ],
+            [*model1_training_inputs, *acceleration_inputs],
+            [model2_datasets_root / "nc_only", model2_datasets_root / "nc_accel"],
+            phase="model",
+        ),
+        Stage(
+            "Model 2 학습 및 Model 1 비교",
+            code_root / "07_model2" / "train_model2.py",
+            [
+                sys.executable,
+                str(code_root / "07_model2" / "train_model2.py"),
+                "--analysis-root",
+                str(analysis_base_root),
+                "--dataset-root",
+                str(model2_datasets_root),
+            ],
+            [model2_datasets_root / "nc_only", model2_datasets_root / "nc_accel"],
+            [analysis_base_root / "model2" / "models" / "model2_N"],
+            phase="model",
         ),
     ]
 
@@ -257,7 +318,36 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--work-root", type=Path, help="프로젝트 루트. 기본값은 paths.py의 WORK_ROOT")
     parser.add_argument("--dataset", required=True, help="작업번호. 예: 26M2270D_F03")
     parser.add_argument("--runtime-root", type=Path, help="시계열 data/가공의 특정 번들 경로")
+    parser.add_argument(
+        "--mode",
+        choices=("preprocessing", "model", "all"),
+        help="실행 범위. 생략하면 실행 시 선택",
+    )
     return parser.parse_args()
+
+
+def choose_mode() -> str:
+    """Ask the user to select preprocessing, modeling, all stages, or quit."""
+    options = {
+        "1": "preprocessing",
+        "2": "model",
+        "3": "all",
+        "preprocessing": "preprocessing",
+        "model": "model",
+        "all": "all",
+    }
+    while True:
+        print("\n실행 범위 선택")
+        print("  1. 전처리")
+        print("  2. 모델링")
+        print("  3. 전체")
+        print("  Q. 종료")
+        answer = input("선택: ").strip().lower()
+        if answer in {"q", "quit", "exit", "종료"}:
+            return "quit"
+        if answer in options:
+            return options[answer]
+        print("1, 2, 3 또는 Q를 입력하세요.")
 
 
 def main() -> int:
@@ -273,7 +363,15 @@ def main() -> int:
     environment["TOOLPATH_DATASET"] = args.dataset
     environment["TOOLPATH_WORK_ROOT"] = str(paths.work_root)
     environment["TOOLPATH_RUNTIME_BUNDLE"] = str(paths.runtime_root)
-    stages = build_stages(paths)
+    mode = args.mode or choose_mode()
+    if mode == "quit":
+        print("실행을 종료했습니다.")
+        return 0
+    stages = [
+        stage
+        for stage in build_stages(paths)
+        if mode == "all" or stage.phase == mode
+    ]
     assert stages and all(stage.command for stage in stages), "Pipeline stage definition is empty"
 
     print(f"작업번호: {args.dataset}")
@@ -281,6 +379,7 @@ def main() -> int:
     print(f"원본 데이터: {paths.data_root}")
     print(f"분석 데이터: {paths.analysis_root}")
     print(f"가공 Runtime: {paths.runtime_root}")
+    print(f"실행 범위: {mode}")
 
     completed = 0
     skipped = 0
