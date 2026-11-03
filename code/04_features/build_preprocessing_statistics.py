@@ -157,18 +157,15 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     for row in matched:
         key = program_id(row["program_id"])
         seconds = number(row["run_seconds_total"])
-        clean = number(row["clean_execution_count"])
-        if seconds is None or seconds < 0:
+        if seconds is None or seconds <= 0:
             excluded["invalid_target"] += 1
-        elif clean is not None and clean < 1:
-            excluded["no_clean_execution"] += 1
         elif key not in feature_ids:
             excluded["no_feature"] += 1
         else:
             eligible[key] = row
 
     if training_ids != set(eligible):
-        raise ValueError("학습 CSV의 program_id가 현재 매칭·Feature·정상 실행 조건과 다릅니다. 학습 CSV를 재생성하세요")
+        raise ValueError("학습 CSV의 program_id가 현재 매칭·Feature·Target 조건과 다릅니다. 학습 CSV를 재생성하세요")
     for row in training:
         key = program_id(row["program_id"])
         actual = number(row["run_seconds_total"])

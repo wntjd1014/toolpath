@@ -2,6 +2,9 @@ r"""Train Model 2 and compare it with Model 1 on the same program rows.
 
 Run:
     python "C:\Users\admin\Desktop\toolpath\code\07_model2\train_model2.py"
+
+Output:
+    분석 데이터/model2/models/model2_N/
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ for root in (CODE_ROOT, MODEL1_CODE_ROOT):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
 
+from common.model_runs import create_run_dir  # noqa: E402
 from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
 from train_model1 import train_model  # noqa: E402
 
@@ -128,7 +132,7 @@ def main() -> None:
     args = parser.parse_args()
 
     dataset_root = args.dataset_root or args.analysis_root / "model2" / "datasets"
-    output_root = args.output_root or args.analysis_root / "model2" / "models"
+    output_root = args.output_root or create_run_dir(args.analysis_root / "model2" / "models", "model2")
     nc_only_paths = discover_datasets(dataset_root, "nc_only")
     nc_accel_paths = discover_datasets(dataset_root, "nc_accel")
     assert_paired_datasets(nc_only_paths, nc_accel_paths)
@@ -136,13 +140,13 @@ def main() -> None:
     model1_paths = run_training(
         nc_only_paths,
         output_root / "nc_only",
-        "model1_common_run_seconds_total",
+        "model1_common",
         args,
     )
     model2_paths = run_training(
         nc_accel_paths,
         output_root / "nc_accel",
-        "model2_run_seconds_total",
+        "model2",
         args,
     )
     validate_cv_alignment(model1_paths["predictions"], model2_paths["predictions"])

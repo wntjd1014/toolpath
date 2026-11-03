@@ -31,7 +31,8 @@
 
 주요 결과 파일
 --------------
-- model1_run_seconds_total_*.{pkl,csv,json}: run_seconds_total Target 기준 산출물
+- model1/models/model1_N/model1_*.{pkl,csv,json}
+- 실행할 때마다 model1_1, model1_2 순서로 새 폴더를 생성한다.
 
 공정명 원-핫 인코딩은 기본 적용된다. 공정 효과를 제외한 비교 모델은:
 
@@ -55,17 +56,11 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
+from common.model_runs import create_run_dir  # noqa: E402
 from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
 
 
 DEFAULT_ANALYSIS_ROOT = ANALYSIS_BASE_ROOT
-DEFAULT_OUTPUT_DIR = DEFAULT_ANALYSIS_ROOT / "model1" / "models"
-DEFAULT_MODEL = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_ridge.pkl"
-DEFAULT_METRICS = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_metrics.csv"
-DEFAULT_PREDICTIONS = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_cv_predictions.csv"
-DEFAULT_COEFFICIENTS = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_coefficients.csv"
-DEFAULT_CONFIG = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_config.json"
-
 # 기존 CSV에 남은 작업번호별 숫자 코드도 학습 입력에서 제외한다.
 IDENTIFIER_FIELDS = {
     "program_file",
@@ -425,7 +420,7 @@ def write_csv(path, fieldnames, rows):
         writer.writerows(rows)
 
 
-def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions_path, coefficients_path, config_path, target_column, include_process, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed, artifact_prefix="model1_run_seconds_total", cv_mode="kfold"):
+def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions_path, coefficients_path, config_path, target_column, include_process, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed, artifact_prefix="model1", cv_mode="kfold"):
     """Train and evaluate the total-machining-time Model 1 PoC."""
     fields, rows = load_training_datasets(dataset_paths, target_column)
     feature_names, matrix, targets, metadata = build_feature_matrix(rows, fields, target_column, include_process)
@@ -687,21 +682,18 @@ def main():
 
     if args.dataset:
         dataset_paths = [args.dataset]
-        default_output_dir = args.dataset.parents[1] / "models" / work_order_from_dataset_path(args.dataset)
     else:
         dataset_paths = discover_training_datasets(args.analysis_root)
         if not dataset_paths:
             raise FileNotFoundError(
                 f"학습용 CSV를 찾지 못했습니다: {args.analysis_root}/model1/datasets/model1_training_*.csv"
             )
-        default_output_dir = args.analysis_root / "model1" / "models"
-
-    output_dir = args.output_dir or default_output_dir
-    model_path = args.model or output_dir / "model1_run_seconds_total_ridge.pkl"
-    metrics_path = args.metrics or output_dir / "model1_run_seconds_total_metrics.csv"
-    predictions_path = args.predictions or output_dir / "model1_run_seconds_total_cv_predictions.csv"
-    coefficients_path = args.coefficients or output_dir / "model1_run_seconds_total_coefficients.csv"
-    config_path = args.config or output_dir / "model1_run_seconds_total_config.json"
+    output_dir = args.output_dir or create_run_dir(args.analysis_root / "model1" / "models", "model1")
+    model_path = args.model or output_dir / "model1_ridge.pkl"
+    metrics_path = args.metrics or output_dir / "model1_metrics.csv"
+    predictions_path = args.predictions or output_dir / "model1_cv_predictions.csv"
+    coefficients_path = args.coefficients or output_dir / "model1_coefficients.csv"
+    config_path = args.config or output_dir / "model1_config.json"
     train_model(
         dataset_paths,
         output_dir,

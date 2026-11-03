@@ -8,14 +8,14 @@
     python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\visualize_model1.py" --dataset "C:\\Users\\admin\\Desktop\\toolpath\\분석 데이터\\model1\\datasets\\model1_training_26M2270D_F03.csv"
 
 생성 결과:
-    model1/visualizations/feature_importance_summary.csv
-    model1/visualizations/ridge_coefficients_top20.png
-    model1/visualizations/elasticnet_coefficients_top20.png
-    model1/visualizations/extra_trees_importance_top20.png
-    model1/visualizations/permutation_importance_top20.png
-    model1/visualizations/feature_target_correlation_top20.png
-    model1/visualizations/actual_vs_predicted.png
-    model1/visualizations/residuals_vs_actual.png
+    model1/models/model1_N/visualizations/feature_importance_summary.csv
+    model1/models/model1_N/visualizations/ridge_coefficients_top20.png
+    model1/models/model1_N/visualizations/elasticnet_coefficients_top20.png
+    model1/models/model1_N/visualizations/extra_trees_importance_top20.png
+    model1/models/model1_N/visualizations/permutation_importance_top20.png
+    model1/models/model1_N/visualizations/feature_target_correlation_top20.png
+    model1/models/model1_N/visualizations/actual_vs_predicted.png
+    model1/models/model1_N/visualizations/residuals_vs_actual.png
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ MODEL_CODE_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(CODE_ROOT))
 sys.path.insert(0, str(MODEL_CODE_ROOT))
 
+from common.model_runs import latest_run_dir  # noqa: E402
 from common.paths import ANALYSIS_BASE_ROOT, MODEL_ROOT as ANALYSIS_MODEL_ROOT  # noqa: E402
 from train_model1 import (  # noqa: E402
     build_feature_matrix,
@@ -82,7 +83,7 @@ def first_existing(paths):
 
 def resolve_model_files(model_dir):
     """Resolve the current or legacy model-output filename prefix."""
-    for prefix in ("model1_run_seconds_total", "model1_cut_seconds_total"):
+    for prefix in ("model1", "model1_run_seconds_total", "model1_cut_seconds_total"):
         config_path = Path(model_dir) / f"{prefix}_config.json"
         coefficients_path = Path(model_dir) / f"{prefix}_coefficients.csv"
         predictions_path = Path(model_dir) / f"{prefix}_cv_predictions.csv"
@@ -93,19 +94,19 @@ def resolve_model_files(model_dir):
 
 def resolve_inputs(args):
     """Resolve one-work-order or combined dataset and model paths."""
+    default_model_dir = latest_run_dir(ANALYSIS_MODEL_ROOT / "models", "model1")
     if args.dataset:
         dataset_paths = [Path(args.dataset)]
-        work_order = work_order_from_dataset_path(args.dataset)
-        model_dir = args.model_dir or ANALYSIS_MODEL_ROOT / "models" / work_order
-        output_dir = args.output_dir or ANALYSIS_MODEL_ROOT / "visualizations" / work_order
+        model_dir = args.model_dir or default_model_dir
+        output_dir = args.output_dir or Path(model_dir) / "visualizations"
     else:
         dataset_paths = discover_training_datasets(args.analysis_root)
         if not dataset_paths:
             raise FileNotFoundError(
                 f"학습용 CSV를 찾지 못했습니다: {args.analysis_root}/model1/datasets/model1_training_*.csv"
             )
-        model_dir = args.model_dir or ANALYSIS_MODEL_ROOT / "models"
-        output_dir = args.output_dir or ANALYSIS_MODEL_ROOT / "visualizations"
+        model_dir = args.model_dir or default_model_dir
+        output_dir = args.output_dir or Path(model_dir) / "visualizations"
     return dataset_paths, Path(model_dir), Path(output_dir)
 
 
