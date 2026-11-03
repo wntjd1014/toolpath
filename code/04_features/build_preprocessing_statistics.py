@@ -110,26 +110,31 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     training_path = model / "datasets" / f"model1_training_{dataset}.csv"
 
     parsed = read_rows(parse_path, {"relative_path", "status"})
-    raw_targets = read_rows(raw_target_path, {"program_name", "program_file", "execution_count", "clean_execution_count", "interrupted_execution_count", "cut_seconds_total"})
-    mapped = read_rows(mapped_path, {"program_name", "program_id", "program_file", "process_folder", "mapping_status", "execution_count", "clean_execution_count", "interrupted_execution_count", "cut_seconds_total"})
+    raw_targets = read_rows(raw_target_path, {"program_name", "program_file", "execution_count", "clean_execution_count", "interrupted_execution_count", "run_seconds_total"})
+    mapped = read_rows(mapped_path, {"program_name", "program_id", "program_file", "process_folder", "mapping_status", "execution_count", "clean_execution_count", "interrupted_execution_count", "run_seconds_total"})
     issues = read_rows(issues_path, {"issue_type"})
     features = read_rows(features_path, {"program_id", "process_folder"})
-    training = read_rows(training_path, {"program_id", "target_seconds"})
+    training = read_rows(training_path, {"program_id", "run_seconds_total"})
 
     parsed_ids = {program_id(row["relative_path"]) for row in parsed}
     if parsed_ids != nc_ids or len(parsed) != len(nc_files):
         raise ValueError("NC 파싱 통계의 프로그램 목록이 현재 원본 NC 파일과 다릅니다")
     raw_by_name = {row["program_name"]: row for row in raw_targets}
-    mapped_by_name = {row["program_name"]: row for row in mapped}
-    if len(raw_by_name) != len(raw_targets) or len(mapped_by_name) != len(mapped):
-        raise ValueError("가공시간 데이터에 중복 program_name이 있습니다")
+    if len(raw_by_name) != len(raw_targets):
+        raise ValueError("실행시간 원본에 중복 program_name이 있습니다")
+    mapped_by_name = defaultdict(list)
+    for row in mapped:
+        mapped_by_name[row["program_name"]].append(row)
     if raw_by_name.keys() != mapped_by_name.keys():
-        raise ValueError("가공시간 원본과 공정 매칭 결과의 프로그램 목록이 다릅니다")
+        raise ValueError("실행시간 원본과 공정 매칭 결과의 프로그램 목록이 다릅니다")
     for name, raw in raw_by_name.items():
-        enriched = mapped_by_name[name]
-        for field in ("execution_count", "clean_execution_count", "interrupted_execution_count", "cut_seconds_total"):
-            if number(raw[field]) != number(enriched[field]):
-                raise ValueError(f"가공시간 원본과 공정 매칭 결과의 {field} 값이 다릅니다: {name}")
+        for field in ("execution_count", "clean_execution_count", "interrupted_execution_count", "run_seconds_total"):
+            raw_value = number(raw[field])
+            mapped_values = [number(row[field]) for row in mapped_by_name[name]]
+            if raw_value is None or any(value is None for value in mapped_values):
+                raise ValueError(f"숫자가 아닌 {field} 값이 있습니다: {name}")
+            if not math.isclose(raw_value, sum(mapped_values), rel_tol=1e-9, abs_tol=1e-6):
+                raise ValueError(f"실행시간 원본과 공정 매칭 결과의 {field} 합계가 다릅니다: {name}")
     feature_ids = unique_ids(features, "program_id", features_path)
     training_ids = unique_ids(training, "program_id", training_path)
     if not feature_ids <= nc_ids:
@@ -139,6 +144,7 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     if set(statuses) - {"matched", "ambiguous", "not_found"}:
         raise ValueError(f"알 수 없는 매칭 상태: {set(statuses) - {'matched', 'ambiguous', 'not_found'}}")
     matched = [row for row in mapped if row["mapping_status"] == "matched"]
+    matched_names = {row["program_name"] for row in matched}
     matched_ids = unique_ids(matched, "program_id", mapped_path)
     if not matched_ids <= nc_ids:
         raise ValueError("매칭 결과에 원본 NC 파일에 없는 program_id가 있습니다")
@@ -150,7 +156,7 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     eligible: dict[str, dict[str, str]] = {}
     for row in matched:
         key = program_id(row["program_id"])
-        seconds = number(row["cut_seconds_total"])
+        seconds = number(row["run_seconds_total"])
         clean = number(row["clean_execution_count"])
         if seconds is None or seconds < 0:
             excluded["invalid_target"] += 1
@@ -165,18 +171,18 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
         raise ValueError("학습 CSV의 program_id가 현재 매칭·Feature·정상 실행 조건과 다릅니다. 학습 CSV를 재생성하세요")
     for row in training:
         key = program_id(row["program_id"])
-        actual = number(row["target_seconds"])
-        expected = number(eligible[key]["cut_seconds_total"])
+        actual = number(row["run_seconds_total"])
+        expected = number(eligible[key]["run_seconds_total"])
         if actual is None or not math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-6):
-            raise ValueError(f"학습 Target과 매칭 결과의 가공시간이 다릅니다: {key}")
+            raise ValueError(f"학습 Target과 매칭 결과의 실행시간이 다릅니다: {key}")
 
     nc_without_target = nc_ids - matched_ids
     target_filenames = {row["program_file"].strip().casefold() for row in raw_targets}
     nc_without_filename = {key for key in nc_without_target if key.split("/")[-1] not in target_filenames}
     if issue_counts["nc_only"] != len(nc_without_filename):
         raise ValueError("매칭 이슈 파일의 nc_only 건수가 현재 NC 원본과 다릅니다")
-    all_times = [value for row in raw_targets if (value := number(row["cut_seconds_total"])) is not None]
-    training_times = [number(eligible[key]["cut_seconds_total"]) for key in training_ids]
+    all_times = [value for row in raw_targets if (value := number(row["run_seconds_total"])) is not None]
+    training_times = [number(eligible[key]["run_seconds_total"]) for key in training_ids]
     all_seconds = sum(all_times)
     training_seconds = sum(training_times)
     parsed_status = Counter(row["status"] for row in parsed)
@@ -189,26 +195,26 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
         "실측 프로그램 실행 기록(건)": sum(count(row["execution_count"], "execution_count") for row in raw_targets),
         "프로그램 변경으로 종료된 실행(건)": sum(count(row["clean_execution_count"], "clean_execution_count") for row in raw_targets),
         "그 외 종료 사유의 실행(건)": sum(count(row["interrupted_execution_count"], "interrupted_execution_count") for row in raw_targets),
-        "NC 파일과 연결된 실측 프로그램(개)": len(matched),
+        "NC 파일과 연결된 실측 프로그램(개)": len(matched_names),
         "NC 파일과 연결되지 않은 실측 프로그램(개)": statuses["ambiguous"] + statuses["not_found"],
         "학습에 사용한 프로그램(개)": len(training),
         "학습에서 제외한 실측 프로그램(개)": statuses["ambiguous"] + statuses["not_found"] + sum(excluded.values()),
-        "실측 프로그램의 누적 가공시간 합계(시간)": round(all_seconds / 3600, 3),
-        "학습 프로그램의 누적 가공시간 합계(시간)": round(training_seconds / 3600, 3),
-        "전체 실측 가공시간 중 학습에 포함된 비율(%)": percentage(training_seconds, all_seconds),
-        "가공시간이 없거나 숫자가 아닌 실측 프로그램(개)": len(raw_targets) - len(all_times),
-        "실측 프로그램 1개당 평균 누적 가공시간(분)": average_minutes(all_times),
-        "학습 프로그램 1개당 평균 누적 가공시간(분)": average_minutes(training_times),
+        "실측 프로그램의 누적 실행시간 합계(시간)": round(all_seconds / 3600, 3),
+        "학습 프로그램의 누적 실행시간 합계(시간)": round(training_seconds / 3600, 3),
+        "전체 실측 실행시간 중 학습에 포함된 비율(%)": percentage(training_seconds, all_seconds),
+        "실행시간이 없거나 숫자가 아닌 실측 프로그램(개)": len(raw_targets) - len(all_times),
+        "실측 프로그램 1개당 평균 누적 실행시간(분)": average_minutes(all_times),
+        "학습 프로그램 1개당 평균 누적 실행시간(분)": average_minutes(training_times),
     }
 
     if summary["실측 프로그램 실행 기록(건)"] != summary["프로그램 변경으로 종료된 실행(건)"] + summary["그 외 종료 사유의 실행(건)"]:
         raise ValueError("정상/중단 실행 건수 합계가 전체 실행 건수와 다릅니다")
     if len(nc_files) != len(matched_ids) + len(nc_without_target):
         raise ValueError("NC 파일 수와 매칭 상태별 합계가 다릅니다")
-    if len(raw_targets) != len(matched) + statuses["ambiguous"] + statuses["not_found"]:
+    if len(raw_targets) != len(matched_names) + statuses["ambiguous"] + statuses["not_found"]:
         raise ValueError("실측 프로그램 수와 매칭 상태별 합계가 다릅니다")
-    if len(raw_targets) != len(training) + statuses["ambiguous"] + statuses["not_found"] + sum(excluded.values()):
-        raise ValueError("학습 대상 수와 제외 사유별 합계가 다릅니다")
+    if len(matched) != len(training) + sum(excluded.values()):
+        raise ValueError("매칭된 NC 프로그램 수와 학습·제외 프로그램 합계가 다릅니다")
 
     parse_by_id = {program_id(row["relative_path"]): row for row in parsed}
     nc_by_process = defaultdict(set)
@@ -227,7 +233,7 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
             for key in training_ids
             if "/".join(key.split("/")[:-1]) == process
         ]
-        process_training_times = [number(row["cut_seconds_total"]) for row in process_training]
+        process_training_times = [number(row["run_seconds_total"]) for row in process_training]
         process_train_total = sum(process_training_times)
         process_rows.append({
             "작업번호": dataset,
@@ -237,8 +243,8 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
             "NC 파일과 연결된 실측 프로그램(개)": len(process_matched),
             "실측 프로그램에 연결되지 않은 NC 파일(개)": len(process_ids - matched_ids),
             "학습에 사용한 프로그램(개)": len(process_training),
-            "학습 프로그램의 누적 가공시간 합계(시간)": round(process_train_total / 3600, 3),
-            "학습 프로그램 1개당 평균 누적 가공시간(분)": average_minutes(process_training_times),
+            "학습 프로그램의 누적 실행시간 합계(시간)": round(process_train_total / 3600, 3),
+            "학습 프로그램 1개당 평균 누적 실행시간(분)": average_minutes(process_training_times),
         })
 
     if sum(row["원본 NC 파일(개)"] for row in process_rows) != len(nc_files) or sum(row["학습에 사용한 프로그램(개)"] for row in process_rows) != len(training):

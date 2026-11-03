@@ -7,17 +7,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-WORK_ROOT = Path(
-    os.environ.get("TOOLPATH_WORK_ROOT", str(Path(__file__).resolve().parents[2]))
-)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+WORK_ROOT = Path(os.environ.get("TOOLPATH_WORK_ROOT", str(PROJECT_ROOT)))
 DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M2270D_F03")
 # DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M3210D_F03")
 # DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M3710Z_F03")
 
 DATA_ROOT = WORK_ROOT / "data" / DATASET_NAME
 TEST_ROOT = WORK_ROOT / "분석 테스트 데이터" / DATASET_NAME
-ANALYSIS_ROOT = WORK_ROOT / "분석 데이터" / DATASET_NAME
-MODEL_ROOT = WORK_ROOT / "분석 데이터" / "model1"
+ANALYSIS_BASE_ROOT = WORK_ROOT / "분석 데이터"
+ANALYSIS_ROOT = ANALYSIS_BASE_ROOT / DATASET_NAME
+MODEL_ROOT = ANALYSIS_BASE_ROOT / "model1"
 
 NC_ROOT = DATA_ROOT / "nc data"
 PARSED_NC_ROOT = ANALYSIS_ROOT / "nc data"

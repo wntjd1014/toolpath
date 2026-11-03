@@ -57,7 +57,7 @@ DETAIL_FIELDS = [
     "unmatched_rows",
     "execution_count",
     "clean_execution_count",
-    "cut_seconds_total",
+    "run_seconds_total",
     "mapping_status",
     "note",
 ]
@@ -190,7 +190,7 @@ def base_record(program: dict[str, str], process_name: str) -> dict[str, object]
         "unmatched_rows": "",
         "execution_count": "",
         "clean_execution_count": "",
-        "cut_seconds_total": "",
+        "run_seconds_total": "",
         "mapping_status": "",
         "note": "",
     }
@@ -296,9 +296,9 @@ def build_target_record(paths: DatasetPaths, program: dict[str, str], rows: list
     row = candidates[0]
     record["execution_count"] = row.get("execution_count", "")
     record["clean_execution_count"] = row.get("clean_execution_count", "")
-    record["cut_seconds_total"] = row.get("cut_seconds_total", "")
+    record["run_seconds_total"] = row.get("run_seconds_total", "")
     record["note"] = (record["note"] + "; " if record["note"] else "") + (
-        f"실행 {clean(row.get('execution_count'))}회, 가공 {clean(row.get('cut_seconds_total'))}초"
+        f"실행 {clean(row.get('execution_count'))}회, 실행 {clean(row.get('run_seconds_total'))}초"
     )
     return record
 
@@ -457,19 +457,19 @@ def build_acceleration_record(paths: DatasetPaths, program: dict[str, str]) -> d
     """Check acceleration source presence and whether derived output exists."""
     record = base_record(program, "가감속 Feature 생성")
     source_root = paths.data_root / "가감속 계산 data"
-    output_root = paths.analysis_root / "가감속 Feature"
+    output_path = paths.analysis_root / "feature_engineering" / "acceleration_features.csv"
     source_matches = [
         path
         for path in source_root.rglob("*")
         if path.is_file() and norm(program["program_file"]).replace(".h", "") in norm(path.name).replace(".h", "")
     ] if source_root.is_dir() else []
+    output_rows = read_csv(output_path)[1] if output_path.is_file() else []
     output_matches = [
-        path
-        for path in output_root.rglob("*")
-        if path.is_file() and norm(program["program_file"]).replace(".h", "") in norm(path.name).replace(".h", "")
-    ] if output_root.is_dir() else []
+        row for row in output_rows
+        if norm(row.get("program_id")) == norm(program["program_id"])
+    ]
     source = source_matches[0] if source_matches else None
-    output = output_matches[0] if output_matches else None
+    output = output_path if output_matches else None
     set_paths(record, paths.work_root, source, output)
     record["evidence_rows"] = len(source_matches)
     if output_matches:
@@ -505,12 +505,12 @@ def build_training_record(paths: DatasetPaths, program: dict[str, str], rows: li
     elif len(candidates) > 1:
         record["status"] = "검증 필요"
         record["note"] = f"학습 행 {len(candidates)}개"
-    elif as_number(candidates[0].get("target_seconds")) is None:
+    elif as_number(candidates[0].get("run_seconds_total")) is None:
         record["status"] = "검증 필요"
-        record["note"] = "target_seconds 공란 또는 숫자 아님"
+        record["note"] = "run_seconds_total 공란 또는 숫자 아님"
     else:
         record["status"] = "완료"
-        record["cut_seconds_total"] = candidates[0].get("target_seconds", "")
+        record["run_seconds_total"] = candidates[0].get("run_seconds_total", "")
     return record
 
 

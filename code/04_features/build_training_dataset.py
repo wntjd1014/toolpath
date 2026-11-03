@@ -73,7 +73,7 @@ def read_targets(target_path, target_column, min_clean_executions):
             key = get_program_id(row)
             value = to_float(row.get(target_column))
             clean_count = to_float(row.get("clean_execution_count"))
-            if not key or value is None or value < 0:
+            if not key or value is None or value <= 0:
                 continue
             if clean_count is not None and clean_count < min_clean_executions:
                 continue
@@ -108,7 +108,7 @@ def build_training_dataset(features_path, target_path, output_path, target_colum
                 unmatched_count += 1
                 continue
             output_row = dict(row)
-            output_row["target_seconds"] = target
+            output_row["run_seconds_total"] = target
             rows.append(output_row)
             matched_keys.add(key)
 
@@ -116,7 +116,7 @@ def build_training_dataset(features_path, target_path, output_path, target_colum
         raise ValueError("No feature rows matched the target CSV")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fields = list(feature_fields) + ["target_seconds"]
+    fields = list(feature_fields) + ["run_seconds_total"]
     with output_path.open("w", newline="", encoding="utf-8-sig") as fh:
         writer = csv.DictWriter(fh, fieldnames=fields)
         writer.writeheader()
@@ -137,8 +137,8 @@ def main():
     parser.add_argument("--features", type=Path, default=DEFAULT_FEATURES)
     parser.add_argument("--target", type=Path, default=DEFAULT_TARGET)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--target-column", default="cut_seconds_total")
-    parser.add_argument("--min-clean-executions", type=float, default=1)
+    parser.add_argument("--target-column", default="run_seconds_total")
+    parser.add_argument("--min-clean-executions", type=float, default=0)
     args = parser.parse_args()
     build_training_dataset(
         args.features,

@@ -1,11 +1,17 @@
 """Create Model 1 feature-impact and prediction diagnostic charts.
 
 실행:
+    전체 작업번호 통합 모델:
     python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\visualize_model1.py"
+
+    특정 작업번호 모델:
+    python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\visualize_model1.py" --dataset "C:\\Users\\admin\\Desktop\\toolpath\\분석 데이터\\model1\\datasets\\model1_training_26M2270D_F03.csv"
 
 생성 결과:
     model1/visualizations/feature_importance_summary.csv
     model1/visualizations/ridge_coefficients_top20.png
+    model1/visualizations/elasticnet_coefficients_top20.png
+    model1/visualizations/extra_trees_importance_top20.png
     model1/visualizations/permutation_importance_top20.png
     model1/visualizations/feature_target_correlation_top20.png
     model1/visualizations/actual_vs_predicted.png
@@ -14,7 +20,9 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
+import json
 import math
 import random
 import sys
@@ -24,25 +32,22 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 CODE_ROOT = Path(__file__).resolve().parents[1]
-MODEL_ROOT = Path(__file__).resolve().parent
+MODEL_CODE_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(CODE_ROOT))
-sys.path.insert(0, str(MODEL_ROOT))
+sys.path.insert(0, str(MODEL_CODE_ROOT))
 
-from common.paths import DATASET_NAME, MODEL_ROOT  # noqa: E402
-
-
-DATASET = MODEL_ROOT / "datasets" / f"model1_training_{DATASET_NAME}.csv"
-OUTPUT_DIR = MODEL_ROOT / "visualizations" / DATASET_NAME
-COEFFICIENTS = MODEL_ROOT / "models" / DATASET_NAME / "model1_cut_seconds_total_coefficients.csv"
-PREDICTIONS = MODEL_ROOT / "models" / DATASET_NAME / "model1_cut_seconds_total_cv_predictions.csv"
+from common.paths import ANALYSIS_BASE_ROOT, MODEL_ROOT as ANALYSIS_MODEL_ROOT  # noqa: E402
 from train_model1 import (  # noqa: E402
     build_feature_matrix,
+    discover_training_datasets,
     fit_preprocessor,
     fit_ridge,
-    make_folds,
+    load_training_datasets,
+    make_validation_folds,
     predict,
     read_dataset,
     transform_matrix,
+    work_order_from_dataset_path,
 )
 
 
@@ -59,6 +64,49 @@ def read_csv(path):
     """Read a UTF-8 CSV into dictionaries."""
     with Path(path).open("r", encoding="utf-8-sig", newline="") as fh:
         return list(csv.DictReader(fh))
+
+
+def read_json(path):
+    """Read a JSON configuration file."""
+    with Path(path).open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def first_existing(paths):
+    """Return the first existing path from a list of candidates."""
+    for path in paths:
+        if Path(path).exists():
+            return Path(path)
+    return None
+
+
+def resolve_model_files(model_dir):
+    """Resolve the current or legacy model-output filename prefix."""
+    for prefix in ("model1_run_seconds_total", "model1_cut_seconds_total"):
+        config_path = Path(model_dir) / f"{prefix}_config.json"
+        coefficients_path = Path(model_dir) / f"{prefix}_coefficients.csv"
+        predictions_path = Path(model_dir) / f"{prefix}_cv_predictions.csv"
+        if config_path.exists() or coefficients_path.exists() or predictions_path.exists():
+            return prefix, config_path, coefficients_path, predictions_path
+    raise FileNotFoundError(f"모델 결과 파일을 찾지 못했습니다: {model_dir}")
+
+
+def resolve_inputs(args):
+    """Resolve one-work-order or combined dataset and model paths."""
+    if args.dataset:
+        dataset_paths = [Path(args.dataset)]
+        work_order = work_order_from_dataset_path(args.dataset)
+        model_dir = args.model_dir or ANALYSIS_MODEL_ROOT / "models" / work_order
+        output_dir = args.output_dir or ANALYSIS_MODEL_ROOT / "visualizations" / work_order
+    else:
+        dataset_paths = discover_training_datasets(args.analysis_root)
+        if not dataset_paths:
+            raise FileNotFoundError(
+                f"학습용 CSV를 찾지 못했습니다: {args.analysis_root}/model1/datasets/model1_training_*.csv"
+            )
+        model_dir = args.model_dir or ANALYSIS_MODEL_ROOT / "models"
+        output_dir = args.output_dir or ANALYSIS_MODEL_ROOT / "visualizations"
+    return dataset_paths, Path(model_dir), Path(output_dir)
 
 
 def write_csv(path, fieldnames, rows):
@@ -104,10 +152,10 @@ def spearman(values_x, values_y):
     return pearson(rank_values(values_x), rank_values(values_y))
 
 
-def cv_permutation_importance(matrix, targets, feature_names, folds=5, alpha=10.0, seed=42):
+def cv_permutation_importance(matrix, targets, feature_names, metadata, folds=5, alpha=10.0, seed=42, cv_mode="kfold"):
     """Measure cross-validated MAE increase after shuffling each feature."""
     fold_results = {feature: [] for feature in feature_names}
-    fold_data = make_folds(len(targets), folds, seed)
+    fold_data = make_validation_folds(metadata, folds, seed, cv_mode)
     all_indices = set(range(len(targets)))
     for fold_number, validation_indices in enumerate(fold_data, start=1):
         train_indices = sorted(all_indices - set(validation_indices))
@@ -218,9 +266,50 @@ def draw_scatter(path, title, points, x_label, y_label, residual=False):
 
 def main():
     """Create feature-impact and prediction diagnostic outputs."""
-    fields, rows = read_dataset(DATASET, "target_seconds")
-    feature_names, matrix, targets, metadata = build_feature_matrix(rows, fields, "target_seconds", False)
-    coefficient_rows = read_csv(COEFFICIENTS)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--analysis-root",
+        type=Path,
+        default=ANALYSIS_BASE_ROOT,
+        help="작업번호별 학습 데이터가 있는 분석 데이터 루트",
+    )
+    parser.add_argument(
+        "--dataset",
+        type=Path,
+        default=None,
+        help="특정 model1_training_<작업번호>.csv만 시각화",
+    )
+    parser.add_argument("--model-dir", type=Path, default=None, help="학습 결과 폴더")
+    parser.add_argument("--output-dir", type=Path, default=None, help="시각화 결과 폴더")
+    parser.add_argument("--include-process", dest="include_process", action="store_true")
+    parser.add_argument("--no-process", dest="include_process", action="store_false")
+    parser.set_defaults(include_process=None)
+    parser.add_argument("--folds", type=int, default=None)
+    parser.add_argument("--alpha", type=float, default=None)
+    parser.add_argument("--cv-mode", choices=("kfold", "group-kfold"), default=None)
+    args = parser.parse_args()
+
+    dataset_paths, model_dir, output_dir = resolve_inputs(args)
+    model_prefix, config_path, coefficients_path, predictions_path = resolve_model_files(model_dir)
+    config = read_json(config_path) if config_path.exists() else {}
+    default_target = "run_seconds_total" if model_prefix.startswith("model1_run") else "target_seconds"
+    target_column = config.get("target_column", default_target)
+    include_process = config.get("include_process", False) if args.include_process is None else args.include_process
+    folds = args.folds or int(config.get("folds", 5))
+    alpha = args.alpha if args.alpha is not None else float(config.get("alpha", 10.0))
+    cv_mode = args.cv_mode or config.get("cv_mode", "kfold")
+
+    if len(dataset_paths) == 1:
+        fields, rows = read_dataset(dataset_paths[0], target_column)
+    else:
+        fields, rows = load_training_datasets(dataset_paths, target_column)
+    feature_names, matrix, targets, metadata = build_feature_matrix(
+        rows,
+        fields,
+        target_column,
+        include_process,
+    )
+    coefficient_rows = read_csv(coefficients_path)
     coefficient_map = {row["feature"]: to_float(row["coefficient"]) or 0.0 for row in coefficient_rows}
     correlations = {}
     for feature_index, feature_name in enumerate(feature_names):
@@ -236,7 +325,15 @@ def main():
             "spearman_corr": spearman(values_x, values_y),
         }
 
-    permutation = cv_permutation_importance(matrix, targets, feature_names)
+    permutation = cv_permutation_importance(
+        matrix,
+        targets,
+        feature_names,
+        metadata,
+        folds=folds,
+        alpha=alpha,
+        cv_mode=cv_mode,
+    )
     summary_rows = []
     for feature in feature_names:
         summary_rows.append(
@@ -250,7 +347,7 @@ def main():
             }
         )
     summary_rows.sort(key=lambda row: row["absolute_coefficient"], reverse=True)
-    summary_path = OUTPUT_DIR / "feature_importance_summary.csv"
+    summary_path = output_dir / "feature_importance_summary.csv"
     write_csv(summary_path, list(summary_rows[0].keys()), summary_rows)
 
     coefficient_items = sorted(
@@ -268,20 +365,73 @@ def main():
         key=lambda item: abs(item[1]),
         reverse=True,
     )[:20]
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    draw_horizontal_bars(OUTPUT_DIR / "ridge_coefficients_top20.png", "Top 20 standardized Ridge coefficients", coefficient_items, "coefficient", True)
-    draw_horizontal_bars(OUTPUT_DIR / "permutation_importance_top20.png", "Top 20 permutation MAE increases", permutation_items, "MAE increase (sec)", False)
-    draw_horizontal_bars(OUTPUT_DIR / "feature_target_correlation_top20.png", "Top 20 Spearman correlations with total time", correlation_items, "correlation", True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    draw_horizontal_bars(output_dir / "ridge_coefficients_top20.png", "Top 20 standardized Ridge coefficients", coefficient_items, "coefficient", True)
 
-    prediction_rows = read_csv(PREDICTIONS)
+    elasticnet_path = first_existing(
+        [
+            model_dir / f"{model_prefix}_elasticnet_coefficients.csv",
+            model_dir / "model1_cut_seconds_total_elasticnet_coefficients.csv",
+            model_dir / "model1_run_seconds_total_elasticnet_coefficients.csv",
+        ]
+    )
+    if elasticnet_path:
+        elasticnet_rows = read_csv(elasticnet_path)
+        elasticnet_items = sorted(
+            [
+                (row["feature"], to_float(row.get("coefficient")) or 0.0)
+                for row in elasticnet_rows
+            ],
+            key=lambda item: abs(item[1]),
+            reverse=True,
+        )[:20]
+        draw_horizontal_bars(
+            output_dir / "elasticnet_coefficients_top20.png",
+            "Top 20 ElasticNet coefficients",
+            elasticnet_items,
+            "coefficient",
+            True,
+        )
+
+    extra_trees_path = first_existing(
+        [
+            model_dir / f"{model_prefix}_extra_trees_importances.csv",
+            model_dir / "model1_cut_seconds_total_extra_trees_importances.csv",
+            model_dir / "model1_run_seconds_total_extra_trees_importances.csv",
+        ]
+    )
+    if extra_trees_path:
+        extra_trees_rows = read_csv(extra_trees_path)
+        extra_trees_items = sorted(
+            [
+                (row["feature"], to_float(row.get("importance")) or 0.0)
+                for row in extra_trees_rows
+            ],
+            key=lambda item: item[1],
+            reverse=True,
+        )[:20]
+        draw_horizontal_bars(
+            output_dir / "extra_trees_importance_top20.png",
+            "Top 20 ExtraTrees feature importances",
+            extra_trees_items,
+            "importance",
+            False,
+        )
+
+    draw_horizontal_bars(output_dir / "permutation_importance_top20.png", "Top 20 permutation MAE increases", permutation_items, "MAE increase (sec)", False)
+    draw_horizontal_bars(output_dir / "feature_target_correlation_top20.png", "Top 20 Spearman correlations with total time", correlation_items, "correlation", True)
+
+    prediction_rows = read_csv(predictions_path)
     actual = [to_float(row["actual_seconds"]) for row in prediction_rows]
     predicted = [to_float(row["ridge_seconds"]) for row in prediction_rows]
     points = [(x, y) for x, y in zip(actual, predicted) if x is not None and y is not None]
-    draw_scatter(OUTPUT_DIR / "actual_vs_predicted.png", "Actual vs Ridge predicted total time", points, "Actual seconds", "Predicted seconds")
+    draw_scatter(output_dir / "actual_vs_predicted.png", "Actual vs Ridge predicted total time", points, "Actual seconds", "Predicted seconds")
     residual_points = [(x, y - x) for x, y in points]
-    draw_scatter(OUTPUT_DIR / "residuals_vs_actual.png", "Residuals by actual total time", residual_points, "Actual seconds", "Prediction error (sec)", True)
+    draw_scatter(output_dir / "residuals_vs_actual.png", "Residuals by actual total time", residual_points, "Actual seconds", "Prediction error (sec)", True)
     print(f"summary={summary_path}")
-    print(f"visualizations={OUTPUT_DIR}")
+    print(f"visualizations={output_dir}")
+    print(f"datasets={len(dataset_paths)}")
+    print(f"model_dir={model_dir}")
     print(f"features={len(feature_names)}")
     print(f"rows={len(targets)}")
 

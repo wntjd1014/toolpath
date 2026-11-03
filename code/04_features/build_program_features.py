@@ -73,6 +73,7 @@ def aggregate_blocks(path):
     }
     feeds = set()
     previous_feed = None
+    previous_axes = {"a": None, "c": None}
     with path.open("r", newline="", encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
             stats["motion_block_count"] += 1
@@ -97,10 +98,13 @@ def aggregate_blocks(path):
                 if value is not None:
                     stats[f"{axis}_min"] = value if stats[f"{axis}_min"] is None else min(stats[f"{axis}_min"], value)
                     stats[f"{axis}_max"] = value if stats[f"{axis}_max"] is None else max(stats[f"{axis}_max"], value)
-            if to_float(row.get("a")) is not None:
-                stats["a_axis_move_count"] += 1
-            if to_float(row.get("c")) is not None:
-                stats["c_axis_move_count"] += 1
+            for axis in ("a", "c"):
+                value = to_float(row.get(axis))
+                previous = previous_axes[axis]
+                if value is not None:
+                    if previous is None or not math.isclose(value, previous, rel_tol=0, abs_tol=1e-9):
+                        stats[f"{axis}_axis_move_count"] += 1
+                    previous_axes[axis] = value
     stats["unique_numeric_feed_count"] = len(feeds)
     stats.update(numeric_summary(stats, "feed"))
     stats.pop("feed_count")
@@ -144,6 +148,7 @@ def aggregate_events(path):
                 "CYCLE": "cycle_count",
                 "PLANE": "plane_count",
                 "M_CODE": "m_code_count",
+                "M_CODE_EMBEDDED": "m_code_count",
                 "LABEL": "label_count",
                 "CALL_LABEL": "call_label_count",
                 "Q_PARAMETER": "q_parameter_count",
@@ -200,11 +205,6 @@ def build_program_features(input_root, output_path):
         rows.append(row)
     if not rows:
         raise FileNotFoundError(f"No *_nc_blocks.csv found under {input_root}")
-    process_codes = {
-        folder: code for code, folder in enumerate(sorted({row["process_folder"] for row in rows}))
-    }
-    for row in rows:
-        row["process_folder_code"] = process_codes[row["process_folder"]]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fields = list(rows[0])
     with output_path.open("w", newline="", encoding="utf-8-sig") as fh:

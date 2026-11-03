@@ -2,6 +2,8 @@
 
 사용 예:
     python "C:\\Users\\admin\\Desktop\\toolpath\\code\\common\\run_toolpath_pipeline.py" --dataset 26M2270D_F03
+    python "C:\\Users\\admin\\Desktop\\toolpath\\code\\common\\run_toolpath_pipeline.py" --dataset 26M3210D_F03
+    python "C:\\Users\\admin\\Desktop\\toolpath\\code\\common\\run_toolpath_pipeline.py" --dataset 26M3710Z_F03
 
 각 단계는 실행 전에 Y/N을 묻습니다. N은 해당 단계만 건너뛰고 다음 단계로 이동하며,
 Q는 전체 실행을 중단합니다. 기존 산출물은 각 기존 코드의 동작에 따라 덮어써질 수 있습니다.
@@ -140,8 +142,10 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
                 str(runtime_csv / "machining_telemetry.csv"),
                 "--output-root",
                 str(analysis_root / "nc telemetry match"),
+                "--target-mapping",
+                str(target_with_process),
             ],
-            [parsed_root, runtime_csv / "machining_telemetry.csv"],
+            [parsed_root, runtime_csv / "machining_telemetry.csv", target_with_process],
             [analysis_root / "nc telemetry match" / "_관리" / "telemetry_match_statistics.csv"],
         ),
         Stage(
@@ -159,6 +163,20 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
             [features],
         ),
         Stage(
+            "가감속 Feature 생성",
+            code_root / "06_feature_engineering" / "build_acceleration_features.py",
+            [
+                sys.executable,
+                str(code_root / "06_feature_engineering" / "build_acceleration_features.py"),
+                "--dataset",
+                dataset,
+                "--output",
+                str(analysis_root / "feature_engineering" / "acceleration_features.csv"),
+            ],
+            [paths.data_root / "가감속 계산 data"],
+            [analysis_root / "feature_engineering" / "acceleration_features.csv"],
+        ),
+        Stage(
             "Model 1 학습 데이터 생성",
             code_root / "04_features" / "build_training_dataset.py",
             [
@@ -171,9 +189,9 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
                 "--output",
                 str(training),
                 "--target-column",
-                "cut_seconds_total",
+                "run_seconds_total",
                 "--min-clean-executions",
-                "1",
+                "0",
             ],
             [features, target_with_process],
             [training],
@@ -261,7 +279,6 @@ def main() -> int:
     print(f"원본 데이터: {paths.data_root}")
     print(f"분석 데이터: {paths.analysis_root}")
     print(f"가공 Runtime: {paths.runtime_root}")
-    print("가감속 Feature는 신규 코드가 없어 자동 실행하지 않습니다.")
 
     completed = 0
     skipped = 0

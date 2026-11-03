@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+import csv
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+CODE_ROOT = Path(__file__).resolve().parents[1]
+if str(CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(CODE_ROOT))
+
+from common.paths import DatasetPaths  # noqa: E402
+
+
+def load_module(name: str, relative_path: str):
+    """Load a project script whose folder name is not a Python identifier."""
+    path = CODE_ROOT / relative_path
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+FEATURES = load_module("test_build_program_features", "04_features/build_program_features.py")
+MATCHING = load_module("test_build_nc_telemetry_match", "03_matching/build_nc_telemetry_match.py")
+MODEL1 = load_module("test_train_model1", "05_model/train_model1.py")
+PIPELINE = load_module("test_run_toolpath_pipeline", "common/run_toolpath_pipeline.py")
+PROGRESS = load_module("test_build_process_progress", "common/build_process_progress.py")
+TARGET = load_module("test_build_program_machining_time", "02_target/build_program_machining_time.py")
+DATASET = load_module("test_build_training_dataset", "04_features/build_training_dataset.py")
+TARGET_MAPPING = load_module("test_build_target_with_process", "02_target/build_target_with_process.py")
+
+
+def write_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
+    """Write a small UTF-8 CSV fixture."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+class FeatureTests(unittest.TestCase):
+    def test_axis_changes_and_embedded_m_codes(self):
+        """Count modal A/C changes and both standalone and embedded M-codes."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            block_path = root / "blocks.csv"
+            write_csv(
+                block_path,
+                ["move_distance", "feed_rate", "x", "y", "z", "a", "c"],
+                [
+                    {"move_distance": 1, "feed_rate": 100, "x": 0, "y": 0, "z": 0, "a": 0, "c": ""},
+                    {"move_distance": 1, "feed_rate": 100, "x": 1, "y": 0, "z": 0, "a": 0, "c": ""},
+                    {"move_distance": 1, "feed_rate": 100, "x": 2, "y": 0, "z": 0, "a": 10, "c": 5},
+                ],
+            )
+            block_stats = FEATURES.aggregate_blocks(block_path)
+            self.assertEqual(block_stats["a_axis_move_count"], 2)
+            self.assertEqual(block_stats["c_axis_move_count"], 1)
+
+            event_path = root / "events.csv"
+            write_csv(
+                event_path,
+                ["event_type", "spindle_speed"],
+                [
+                    {"event_type": "M_CODE", "spindle_speed": ""},
+                    {"event_type": "M_CODE_EMBEDDED", "spindle_speed": ""},
+                ],
+            )
+            self.assertEqual(FEATURES.aggregate_events(event_path)["m_code_count"], 2)
+
+
+class TelemetryMatchingTests(unittest.TestCase):
+    def test_duplicate_program_telemetry_is_not_shared(self):
+        """Assign duplicate filenames by process-aware execution time range."""
+        samples = {
+            "10": [{"epoch": "100"}],
+            "20": [{"epoch": "200"}],
+            "30": [{"epoch": "300"}],
+        }
+        mappings = [
+            {"program_id": "p1/a.h", "first_epoch": 50.0, "last_epoch": 150.0},
+            {"program_id": "p2/a.h", "first_epoch": 151.0, "last_epoch": 250.0},
+        ]
+        first = MATCHING.select_process_telemetry(samples, "P1/A.H", mappings, True)
+        second = MATCHING.select_process_telemetry(samples, "P2/A.H", mappings, True)
+        self.assertEqual(sum(map(len, first.values())), 1)
+        self.assertEqual(sum(map(len, second.values())), 1)
+        self.assertEqual(set(first), {"10"})
+        self.assertEqual(set(second), {"20"})
+
+    def test_event_label_is_not_unmatched(self):
+        """Treat telemetry on an NC event label as matched."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            block_path = root / "A.H_nc_blocks.csv"
+            event_path = root / "A.H_nc_events.csv"
+            write_csv(
+                block_path,
+                ["file_name", "line_no", "nc_label", "feed_rate"],
+                [{"file_name": "A.H", "line_no": 1, "nc_label": "10", "feed_rate": 100}],
+            )
+            write_csv(
+                event_path,
+                ["file_name", "line_no", "nc_label", "event_type"],
+                [{"file_name": "A.H", "line_no": 2, "nc_label": "20", "event_type": "TOOL_CALL"}],
+            )
+            telemetry = {
+                "10": [{"id": "1", "program_lines": "10", "feed_rate_target": "100"}],
+                "20": [{"id": "2", "program_lines": "20", "feed_rate_target": "100"}],
+                "30": [{"id": "3", "program_lines": "30", "feed_rate_target": "100"}],
+            }
+            output_dir = root / "output"
+            summary = MATCHING.build_program_match(
+                block_path, event_path, telemetry, output_dir, "P/A.H"
+            )
+            self.assertEqual(summary["unmatched_telemetry_rows"], 1)
+            matched_path = output_dir / "A.H_nc_blocks_telemetry_match.csv"
+            with matched_path.open(encoding="utf-8-sig") as handle:
+                matched_rows = list(csv.DictReader(handle))
+            self.assertEqual(len(matched_rows), 1)
+            self.assertEqual(matched_rows[0]["program_id"], "P/A.H")
+            self.assertEqual(matched_rows[0]["nc_row_key"], "A.H::1")
+            self.assertEqual(matched_rows[0]["telemetry_id"], "1")
+            self.assertNotIn("raw_text", matched_rows[0])
+
+
+class CrossValidationTests(unittest.TestCase):
+    def test_default_kfold_and_optional_group_kfold(self):
+        """Keep K-Fold default and keep each work order in one GroupKFold validation fold."""
+        metadata = [
+            {"work_order": "A"}, {"work_order": "A"},
+            {"work_order": "B"}, {"work_order": "B"},
+            {"work_order": "C"}, {"work_order": "C"},
+        ]
+        kfold = MODEL1.make_validation_folds(metadata, 3, 42, "kfold")
+        grouped = MODEL1.make_validation_folds(metadata, 5, 42, "group-kfold")
+        self.assertEqual(len(kfold), 3)
+        self.assertEqual(len(grouped), 3)
+        for group in ("A", "B", "C"):
+            containing_folds = [
+                fold
+                for fold, indices in enumerate(grouped)
+                if any(metadata[index]["work_order"] == group for index in indices)
+            ]
+            self.assertEqual(len(containing_folds), 1)
+
+
+class TargetAggregationTests(unittest.TestCase):
+    def test_identical_duplicate_uses_execution_context(self):
+        """Use surrounding process context instead of the first identical NC candidate."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            nc_text = "1 TOOL CALL 5\n10 L X0 F100\n999 END PGM A MM\n"
+            for relative in ("TB4/A.H", "무인/A.H"):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(nc_text, encoding="utf-8")
+
+            current = {
+                "program_name": r"TNC:\\WORK\\A.H",
+                "tool_no": "5",
+                "max_program_line": "10",
+                "_sequence": 1,
+            }
+            ordered = [
+                {"program_name": r"TNC:\\WORK\\PREV.H", "_sequence": 0},
+                current,
+                {"program_name": r"TNC:\\WORK\\NEXT.H", "_sequence": 2},
+            ]
+            source_index = {
+                "prev.h": [("TB6", "TB6/PREV.H"), ("무인", "무인/PREV.H")],
+                "next.h": [("TB2", "TB2/NEXT.H"), ("무인", "무인/NEXT.H")],
+            }
+            process, source_path, method, _ = TARGET_MAPPING.resolve_execution_process(
+                current,
+                [("TB4", "TB4/A.H"), ("무인", "무인/A.H")],
+                ordered,
+                source_index,
+                {},
+                root,
+            )
+            self.assertEqual(process, "무인")
+            self.assertEqual(source_path, "무인/A.H")
+            self.assertEqual(method, "execution_context")
+
+    def test_connection_loss_fragments_are_one_execution(self):
+        """Merge consecutive collection losses before counting program executions."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "runtime_program_executions.csv"
+            output = root / "program_machining_time.csv"
+            fields = [
+                "machine_id", "program_name", "started_epoch", "ended_epoch",
+                "last_seen_epoch", "end_reason", "start_state", "last_state",
+                "start_run_flag", "last_run_flag", "last_program_line",
+                "max_program_line", "cut_seconds", "run_seconds", "setup_seconds",
+                "alarm_seconds", "observed_seconds",
+            ]
+            rows = []
+            for start, end, reason, seconds, line in (
+                (100, 110, "connection_lost", 10, 10),
+                (111, 131, "connection_lost", 20, 20),
+                (132, 137, "program_change", 5, 30),
+            ):
+                rows.append({
+                    "machine_id": "M1", "program_name": r"TNC:\\WORK\\A.H",
+                    "started_epoch": start, "ended_epoch": end, "last_seen_epoch": end,
+                    "end_reason": reason, "start_state": "RUNNING", "last_state": "RUNNING",
+                    "start_run_flag": 1, "last_run_flag": 1,
+                    "last_program_line": line, "max_program_line": line,
+                    "cut_seconds": seconds, "run_seconds": seconds,
+                    "setup_seconds": 0, "alarm_seconds": 0, "observed_seconds": seconds,
+                })
+            write_csv(source, fields, rows)
+            TARGET.build_summary(source, output)
+            with output.open(encoding="utf-8-sig") as handle:
+                result = next(csv.DictReader(handle))
+            self.assertEqual(result["raw_execution_count"], "3")
+            self.assertEqual(result["execution_count"], "1")
+            self.assertEqual(result["clean_execution_count"], "1")
+            self.assertEqual(result["run_seconds_total"], "35")
+
+    def test_training_includes_positive_interrupted_target_only(self):
+        """Include positive targets without a clean completion and reject zero time."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            features = root / "features.csv"
+            targets = root / "targets.csv"
+            output = root / "training.csv"
+            write_csv(
+                features,
+                ["program_file", "process_folder", "program_id", "feature"],
+                [
+                    {"program_file": "A.H", "process_folder": "P", "program_id": "P/A.H", "feature": 1},
+                    {"program_file": "B.H", "process_folder": "P", "program_id": "P/B.H", "feature": 2},
+                ],
+            )
+            write_csv(
+                targets,
+                ["program_file", "process_folder", "program_id", "mapping_status", "clean_execution_count", "run_seconds_total"],
+                [
+                    {"program_file": "A.H", "process_folder": "P", "program_id": "P/A.H", "mapping_status": "matched", "clean_execution_count": 0, "run_seconds_total": 10},
+                    {"program_file": "B.H", "process_folder": "P", "program_id": "P/B.H", "mapping_status": "matched", "clean_execution_count": 0, "run_seconds_total": 0},
+                ],
+            )
+            DATASET.build_training_dataset(features, targets, output, "run_seconds_total", 0)
+            with output.open(encoding="utf-8-sig") as handle:
+                result = list(csv.DictReader(handle))
+            self.assertEqual([row["program_id"] for row in result], ["P/A.H"])
+
+
+class PipelinePathTests(unittest.TestCase):
+    def make_paths(self, root: Path) -> DatasetPaths:
+        """Create an isolated path object for pipeline contract tests."""
+        data_root = root / "data" / "JOB"
+        analysis_root = root / "분석 데이터" / "JOB"
+        runtime_root = data_root / "시계열 data" / "가공"
+        return DatasetPaths(
+            work_root=root,
+            dataset_name="JOB",
+            data_root=data_root,
+            test_root=root / "분석 테스트 데이터" / "JOB",
+            analysis_root=analysis_root,
+            model_root=root / "분석 데이터" / "model1",
+            nc_root=data_root / "nc data",
+            parsed_nc_root=analysis_root / "nc data",
+            machining_root=runtime_root,
+            runtime_root=runtime_root,
+            runtime_csv_root=runtime_root,
+            runtime_json_root=runtime_root / "json",
+        )
+
+    def test_pipeline_and_progress_use_current_acceleration_path(self):
+        """Use feature_engineering/acceleration_features.csv across pipeline and progress code."""
+        with tempfile.TemporaryDirectory() as temp:
+            paths = self.make_paths(Path(temp))
+            stages = PIPELINE.build_stages(paths)
+            acceleration = next(stage for stage in stages if stage.name == "가감속 Feature 생성")
+            expected = paths.analysis_root / "feature_engineering" / "acceleration_features.csv"
+            self.assertEqual(acceleration.outputs, [expected])
+            telemetry = next(stage for stage in stages if stage.name == "NC와 Telemetry 매칭")
+            self.assertIn("--target-mapping", telemetry.command)
+
+            source = paths.data_root / "가감속 계산 data" / "A.H.json"
+            source.parent.mkdir(parents=True)
+            source.write_text("{}", encoding="utf-8")
+            write_csv(expected, ["program_id"], [{"program_id": "P/A.H"}])
+            record = PROGRESS.build_acceleration_record(
+                paths,
+                {"program_id": "P/A.H", "process_folder": "P", "program_file": "A.H"},
+            )
+            self.assertEqual(record["status"], "완료")
+            self.assertEqual(record["output_exists"], "Y")
+
+
+if __name__ == "__main__":
+    unittest.main()

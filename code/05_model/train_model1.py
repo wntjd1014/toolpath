@@ -1,4 +1,4 @@
-"""Model 1: train an NC-only regression model for total machining time.
+"""Model 1: train an NC-only regression model for total program run time.
 
 실행 순서
 ---------
@@ -17,12 +17,13 @@
 
 기본 모델
 ---------
-- 입력: NC 파일에서 추출한 수치형 Feature
-- Target: model1_training_<작업번호>.csv의 target_seconds
-  (현재 build_training_dataset.py 설정에서는 cut_seconds_total)
+- 입력: NC 파일에서 추출한 수치형 Feature와 공정명 원-핫 인코딩
+- Target: model1_training_<작업번호>.csv의 run_seconds_total
+  (build_training_dataset.py에서 run_seconds_total을 입력)
 - 모델: 평균·중앙값 기준, Ridge, ElasticNet, ExtraTrees 회귀를 비교
 - 검증: seed가 고정된 5-Fold 교차검증
-- 기본적으로 program_id, program_file, 공정 코드 같은 식별자는 입력에서 제외
+- 선택 검증: --cv-mode group-kfold로 작업번호 단위 GroupKFold
+- program_id, program_file, 작업번호별 공정 숫자 코드는 입력에서 제외
 
 추가 모델은 scikit-learn이 필요하다.
 
@@ -30,19 +31,11 @@
 
 주요 결과 파일
 --------------
-- model1_cut_seconds_total_ridge.pkl: 전체 데이터로 재학습한 Ridge 모델
-- model1_cut_seconds_total_elasticnet.pkl: 전체 데이터로 재학습한 ElasticNet 모델
-- model1_cut_seconds_total_extra_trees.pkl: 전체 데이터로 재학습한 ExtraTrees 모델
-- model1_cut_seconds_total_metrics.csv: 교차검증 성능
-- model1_cut_seconds_total_cv_predictions.csv: Fold별 실제값·예측값
-- model1_cut_seconds_total_coefficients.csv: Ridge 계수
-- model1_cut_seconds_total_elasticnet_coefficients.csv: ElasticNet 계수
-- model1_cut_seconds_total_extra_trees_importances.csv: ExtraTrees 변수 중요도
-- model1_cut_seconds_total_config.json: 학습 설정과 사용 Feature
+- model1_run_seconds_total_*.{pkl,csv,json}: run_seconds_total Target 기준 산출물
 
-공정 폴더를 범주형 Feature로 추가하려면 다음 옵션을 사용한다.
+공정명 원-핫 인코딩은 기본 적용된다. 공정 효과를 제외한 비교 모델은:
 
-   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --include-process
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --no-process
 """
 
 from __future__ import annotations
@@ -53,6 +46,7 @@ import json
 import math
 import pickle
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -61,20 +55,23 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-DEFAULT_ANALYSIS_ROOT = CODE_ROOT.parent / "분석 데이터"
-DEFAULT_OUTPUT_DIR = DEFAULT_ANALYSIS_ROOT / "model1" / "models"
-DEFAULT_MODEL = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_ridge.pkl"
-DEFAULT_METRICS = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_metrics.csv"
-DEFAULT_PREDICTIONS = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_cv_predictions.csv"
-DEFAULT_COEFFICIENTS = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_coefficients.csv"
-DEFAULT_CONFIG = DEFAULT_OUTPUT_DIR / "model1_cut_seconds_total_config.json"
+from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
 
-# 식별자와 Target은 모델 입력에서 제외한다. process_folder_code는 순서가 없는 범주값이므로 제외한다.
+
+DEFAULT_ANALYSIS_ROOT = ANALYSIS_BASE_ROOT
+DEFAULT_OUTPUT_DIR = DEFAULT_ANALYSIS_ROOT / "model1" / "models"
+DEFAULT_MODEL = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_ridge.pkl"
+DEFAULT_METRICS = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_metrics.csv"
+DEFAULT_PREDICTIONS = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_cv_predictions.csv"
+DEFAULT_COEFFICIENTS = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_coefficients.csv"
+DEFAULT_CONFIG = DEFAULT_OUTPUT_DIR / "model1_run_seconds_total_config.json"
+
+# 기존 CSV에 남은 작업번호별 숫자 코드도 학습 입력에서 제외한다.
 IDENTIFIER_FIELDS = {
     "program_file",
     "program_id",
     "process_folder",
-    "target_seconds",
+    "run_seconds_total",
     "process_folder_code",
 }
 
@@ -82,7 +79,7 @@ IDENTIFIER_FIELDS = {
 def to_float(value):
     """Convert a CSV value to a finite float or None."""
     try:
-        number = float(str(value or "").strip())
+        number = float(str("" if value is None else value).strip())
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
@@ -139,6 +136,12 @@ def load_training_datasets(paths, target_column):
     return combined_fields, combined_rows
 
 
+def normalize_process_name(value):
+    """Unify process labels that differ only in spacing or letter case."""
+    name = re.sub(r"\s+", "", str(value or "")).casefold()
+    return name or "unknown"
+
+
 def build_feature_matrix(rows, fields, target_column, include_process):
     """Build numeric NC features and optional one-hot process features."""
     numeric_fields = []
@@ -150,7 +153,7 @@ def build_feature_matrix(rows, fields, target_column, include_process):
 
     process_values = []
     if include_process:
-        process_values = sorted({str(row.get("process_folder") or "UNKNOWN").strip() or "UNKNOWN" for row in rows})
+        process_values = sorted({normalize_process_name(row.get("process_folder")) for row in rows})
 
     feature_names = list(numeric_fields) + [f"process_folder={value}" for value in process_values]
     matrix = []
@@ -159,7 +162,7 @@ def build_feature_matrix(rows, fields, target_column, include_process):
     for row in rows:
         values = [to_float(row.get(field)) for field in numeric_fields]
         if include_process:
-            process = str(row.get("process_folder") or "UNKNOWN").strip() or "UNKNOWN"
+            process = normalize_process_name(row.get("process_folder"))
             values.extend(1.0 if process == value else 0.0 for value in process_values)
         target = to_float(row.get(target_column))
         if target is None or target < 0:
@@ -323,18 +326,42 @@ def regression_metrics(actual, predicted):
 
 def make_folds(row_count, fold_count, seed):
     """Create deterministic shuffled validation folds."""
+    if fold_count < 2:
+        raise ValueError("folds must be at least 2")
     indices = list(range(row_count))
     random.Random(seed).shuffle(indices)
     fold_count = min(fold_count, row_count)
     return [indices[start::fold_count] for start in range(fold_count)]
 
 
-def evaluate_cv(matrix, targets, metadata, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed):
-    """Evaluate baselines, Ridge, ElasticNet and ExtraTrees with shuffled K-fold validation."""
+def make_validation_folds(metadata, fold_count, seed, cv_mode):
+    """Create row-based K-Fold or work-order-based GroupKFold validation indices."""
+    if cv_mode == "kfold":
+        return make_folds(len(metadata), fold_count, seed)
+    if cv_mode != "group-kfold":
+        raise ValueError(f"Unknown cv_mode: {cv_mode}")
+    if fold_count < 2:
+        raise ValueError("folds must be at least 2")
+
+    groups = [str(row.get("work_order") or "").strip() for row in metadata]
+    unique_groups = sorted(set(groups))
+    if "" in unique_groups:
+        raise ValueError("GroupKFold requires a work_order for every row")
+    if len(unique_groups) < 2:
+        raise ValueError("GroupKFold requires at least two work orders")
+
+    from sklearn.model_selection import GroupKFold
+
+    splitter = GroupKFold(n_splits=min(fold_count, len(unique_groups)))
+    return [validation.tolist() for _, validation in splitter.split(metadata, groups=groups)]
+
+
+def evaluate_cv(matrix, targets, metadata, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed, cv_mode):
+    """Evaluate all models with row-based K-Fold or work-order GroupKFold."""
     ElasticNet, ExtraTreesRegressor = load_sklearn_models()
     all_indices = set(range(len(targets)))
     predictions = []
-    folds_data = make_folds(len(targets), folds, seed)
+    folds_data = make_validation_folds(metadata, folds, seed, cv_mode)
     for fold_number, validation_indices in enumerate(folds_data, start=1):
         train_indices = sorted(all_indices - set(validation_indices))
         train_matrix = [matrix[index] for index in train_indices]
@@ -398,7 +425,7 @@ def write_csv(path, fieldnames, rows):
         writer.writerows(rows)
 
 
-def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions_path, coefficients_path, config_path, target_column, include_process, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed):
+def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions_path, coefficients_path, config_path, target_column, include_process, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed, artifact_prefix="model1_run_seconds_total", cv_mode="kfold"):
     """Train and evaluate the total-machining-time Model 1 PoC."""
     fields, rows = load_training_datasets(dataset_paths, target_column)
     feature_names, matrix, targets, metadata = build_feature_matrix(rows, fields, target_column, include_process)
@@ -416,7 +443,9 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
         extra_trees_estimators,
         extra_trees_min_samples_leaf,
         seed,
+        cv_mode,
     )
+    actual_fold_count = max(row["fold"] for row in cv_predictions)
     metric_rows = []
     for model_name, prediction_field in [
         ("baseline_mean", "baseline_mean_seconds"),
@@ -431,9 +460,9 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
         metric_rows.append(
             {
                 "model": model_name,
-                "evaluation": "shuffled_kfold_cv",
+                "evaluation": "group_kfold_cv" if cv_mode == "group-kfold" else "shuffled_kfold_cv",
                 "rows": len(actual),
-                "folds": min(folds, len(targets)),
+                "folds": actual_fold_count,
                 "mae_seconds": metrics["mae_seconds"],
                 "mae_minutes": metrics["mae_seconds"] / 60.0,
                 "rmse_seconds": metrics["rmse_seconds"],
@@ -479,7 +508,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
     with model_path.open("wb") as fh:
         pickle.dump(model_payload, fh)
 
-    elasticnet_model_path = output_dir / "model1_cut_seconds_total_elasticnet.pkl"
+    elasticnet_model_path = output_dir / f"{artifact_prefix}_elasticnet.pkl"
     with elasticnet_model_path.open("wb") as fh:
         pickle.dump(
             {
@@ -495,7 +524,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
             fh,
         )
 
-    extra_trees_model_path = output_dir / "model1_cut_seconds_total_extra_trees.pkl"
+    extra_trees_model_path = output_dir / f"{artifact_prefix}_extra_trees.pkl"
     with extra_trees_model_path.open("wb") as fh:
         pickle.dump(
             {
@@ -562,7 +591,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
             reverse=True,
         ),
     )
-    elasticnet_coefficients_path = output_dir / "model1_cut_seconds_total_elasticnet_coefficients.csv"
+    elasticnet_coefficients_path = output_dir / f"{artifact_prefix}_elasticnet_coefficients.csv"
     write_csv(
         elasticnet_coefficients_path,
         ["feature", "coefficient", "absolute_coefficient"],
@@ -579,7 +608,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
             reverse=True,
         ),
     )
-    extra_trees_importances_path = output_dir / "model1_cut_seconds_total_extra_trees_importances.csv"
+    extra_trees_importances_path = output_dir / f"{artifact_prefix}_extra_trees_importances.csv"
     write_csv(
         extra_trees_importances_path,
         ["feature", "importance"],
@@ -600,7 +629,8 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
         "feature_count": len(feature_names),
         "features": feature_names,
         "include_process": include_process,
-        "folds": min(folds, len(targets)),
+        "folds": actual_fold_count,
+        "cv_mode": cv_mode,
         "alpha": alpha,
         "elasticnet_alpha": elasticnet_alpha,
         "elasticnet_l1_ratio": l1_ratio,
@@ -615,6 +645,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
     print(f"work_orders={', '.join(sorted({work_order_from_dataset_path(path) for path in dataset_paths}))}")
     print(f"features={len(feature_names)}")
     print(f"target={target_column}")
+    print(f"cv_mode={cv_mode}")
     print(f"model={model_path}")
     print(f"metrics={metrics_path}")
     print(f"predictions={predictions_path}")
@@ -639,9 +670,13 @@ def main():
     parser.add_argument("--predictions", type=Path, default=None)
     parser.add_argument("--coefficients", type=Path, default=None)
     parser.add_argument("--config", type=Path, default=None)
-    parser.add_argument("--target-column", default="target_seconds")
-    parser.add_argument("--include-process", action="store_true")
+    parser.add_argument("--target-column", default="run_seconds_total")
+    process_group = parser.add_mutually_exclusive_group()
+    process_group.add_argument("--include-process", dest="include_process", action="store_true")
+    process_group.add_argument("--no-process", dest="include_process", action="store_false")
+    parser.set_defaults(include_process=True)
     parser.add_argument("--folds", type=int, default=5)
+    parser.add_argument("--cv-mode", choices=("kfold", "group-kfold"), default="kfold")
     parser.add_argument("--alpha", type=float, default=10.0)
     parser.add_argument("--elasticnet-alpha", type=float, default=0.1)
     parser.add_argument("--l1-ratio", type=float, default=0.5, help="ElasticNet의 L1 비율(0=Ridge, 1=Lasso)")
@@ -662,11 +697,11 @@ def main():
         default_output_dir = args.analysis_root / "model1" / "models"
 
     output_dir = args.output_dir or default_output_dir
-    model_path = args.model or output_dir / "model1_cut_seconds_total_ridge.pkl"
-    metrics_path = args.metrics or output_dir / "model1_cut_seconds_total_metrics.csv"
-    predictions_path = args.predictions or output_dir / "model1_cut_seconds_total_cv_predictions.csv"
-    coefficients_path = args.coefficients or output_dir / "model1_cut_seconds_total_coefficients.csv"
-    config_path = args.config or output_dir / "model1_cut_seconds_total_config.json"
+    model_path = args.model or output_dir / "model1_run_seconds_total_ridge.pkl"
+    metrics_path = args.metrics or output_dir / "model1_run_seconds_total_metrics.csv"
+    predictions_path = args.predictions or output_dir / "model1_run_seconds_total_cv_predictions.csv"
+    coefficients_path = args.coefficients or output_dir / "model1_run_seconds_total_coefficients.csv"
+    config_path = args.config or output_dir / "model1_run_seconds_total_config.json"
     train_model(
         dataset_paths,
         output_dir,
@@ -684,6 +719,7 @@ def main():
         args.extra_trees_estimators,
         args.extra_trees_min_samples_leaf,
         args.seed,
+        cv_mode=args.cv_mode,
     )
 
 
