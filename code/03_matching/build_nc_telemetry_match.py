@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -19,6 +20,9 @@ DEFAULT_NC_ROOT = PARSED_NC_ROOT
 DEFAULT_TELEMETRY = RUNTIME_CSV_ROOT / "machining_telemetry.csv"
 DEFAULT_OUTPUT_ROOT = ANALYSIS_ROOT / "nc telemetry match"
 DEFAULT_TARGET_MAPPING = ANALYSIS_ROOT / "preprocessing" / "program_machining_time_with_process.csv"
+TOKEN_RE = re.compile(r"(?<![A-Z])([A-Z]+)([-+]?(?:\d+(?:\.\d*)?|\.\d+))", re.I)
+NC_LABEL_RE = re.compile(r"^\s*(\d+)\s+")
+F_MAX_RE = re.compile(r"\bF\s*MAX\b", re.I)
 
 BLOCK_OUTPUT_FIELDS = [
     "program_id", "nc_row_key", "nc_label", "telemetry_id", "program_lines",
@@ -71,6 +75,69 @@ def to_float(value):
         return float(text) if text else None
     except (TypeError, ValueError):
         return None
+
+
+def iter_csv_block_rows(block_path):
+    """Yield parsed NC block rows from the existing large CSV."""
+    with Path(block_path).open("r", newline="", encoding="utf-8-sig") as source:
+        yield from csv.DictReader(source)
+
+
+def raw_nc_source(block_path):
+    """Resolve the original NC file from the parsed file metadata."""
+    block_path = Path(block_path)
+    prefix = block_path.name[: -len("_nc_blocks.csv")]
+    metadata_path = block_path.parent / f"{prefix}_file_metadata.csv"
+    if not metadata_path.is_file():
+        raise FileNotFoundError(f"NC metadata CSV not found: {metadata_path}")
+    with metadata_path.open("r", newline="", encoding="utf-8-sig") as source:
+        metadata = next(csv.DictReader(source), None)
+    source_path = Path((metadata or {}).get("source_path", ""))
+    if not source_path.is_file():
+        raise FileNotFoundError(f"Original NC file not found: {source_path}")
+    return source_path
+
+
+def iter_raw_block_rows(block_path):
+    """Yield compact motion-block fields directly from the original NC file."""
+    source_path = raw_nc_source(block_path)
+    previous = {key: None for key in ("X", "Y", "Z")}
+    effective_feed = ""
+    with source_path.open("r", encoding="latin-1", errors="replace") as source:
+        for line_no, raw in enumerate(source, 1):
+            raw_text = raw.rstrip("\r\n")
+            label_match = NC_LABEL_RE.match(raw_text)
+            nc_label = label_match.group(1) if label_match else ""
+            body = re.sub(r"^\s*\d+\s+", "", raw_text.strip())
+            body_no_comment = body.split(";", 1)[0].strip()
+            tokens = defaultdict(list)
+            for key, value in TOKEN_RE.findall(body_no_comment):
+                tokens[key.upper()].append(float(value))
+            for key in previous:
+                if tokens.get(key):
+                    previous[key] = tokens[key][-1]
+            if F_MAX_RE.search(body_no_comment):
+                effective_feed = "F MAX"
+            elif tokens.get("F"):
+                effective_feed = tokens["F"][-1]
+            if not re.match(r"^L(?:\s|$)", body_no_comment, re.I):
+                continue
+            if not any(previous[key] is not None for key in previous):
+                continue
+            yield {
+                "file_name": source_path.name,
+                "line_no": line_no,
+                "nc_label": nc_label,
+                "feed_rate": effective_feed,
+            }
+
+
+def iter_block_rows(block_path, nc_row_source):
+    """Yield NC motion rows from the selected raw-NC or parsed-CSV source."""
+    if nc_row_source == "csv":
+        yield from iter_csv_block_rows(block_path)
+        return
+    yield from iter_raw_block_rows(block_path)
 
 
 def load_telemetry(path):
@@ -191,7 +258,14 @@ def expected_program_folder(block_path):
     return prefix[:-2] if prefix.upper().endswith(".H") else prefix
 
 
-def build_program_match(block_path, event_path, telemetry_by_label, output_dir, program_id=""):
+def build_program_match(
+    block_path,
+    event_path,
+    telemetry_by_label,
+    output_dir,
+    program_id="",
+    nc_row_source="raw",
+):
     """Create one program's matched-only block delta, event, and statistics files."""
     block_path = Path(block_path)
     event_path = Path(event_path)
@@ -211,13 +285,10 @@ def build_program_match(block_path, event_path, telemetry_by_label, output_dir, 
     matched_telemetry_rows = 0
     block_rows = 0
 
-    with block_path.open("r", newline="", encoding="utf-8-sig") as source, block_output.open(
-        "w", newline="", encoding="utf-8-sig"
-    ) as target:
-        reader = csv.DictReader(source)
+    with block_output.open("w", newline="", encoding="utf-8-sig") as target:
         writer = csv.DictWriter(target, fieldnames=BLOCK_OUTPUT_FIELDS)
         writer.writeheader()
-        for block in reader:
+        for block in iter_block_rows(block_path, nc_row_source):
             block_rows += 1
             label = normalize_label(block.get("nc_label"))
             if label:
@@ -339,6 +410,7 @@ def build_program_match(block_path, event_path, telemetry_by_label, output_dir, 
         ),
         "event_matched_labels": len(event_matched_labels),
         "event_matched_telemetry_rows": event_matched_telemetry_rows,
+        "nc_row_source": nc_row_source,
         "method": "matched-only delta; join to nc_blocks by program_id + nc_row_key",
     }
     with stats_output.open("w", newline="", encoding="utf-8-sig") as target:
@@ -349,7 +421,13 @@ def build_program_match(block_path, event_path, telemetry_by_label, output_dir, 
     return summary
 
 
-def build_folder(nc_root, telemetry_path, output_root, target_mapping_path):
+def build_folder(
+    nc_root,
+    telemetry_path,
+    output_root,
+    target_mapping_path,
+    nc_row_source="raw",
+):
     """Process every parsed NC program and mirror its folder structure in output."""
     nc_root = Path(nc_root)
     telemetry_path = Path(telemetry_path)
@@ -388,6 +466,7 @@ def build_folder(nc_root, telemetry_path, output_root, target_mapping_path):
             telemetry_by_label,
             output_dir,
             program_id,
+            nc_row_source,
         )
         summary["relative_folder"] = str(block_path.parent.relative_to(nc_root))
         summary["output_folder"] = str(output_dir.relative_to(output_root))
@@ -415,8 +494,20 @@ def main():
     parser.add_argument("--telemetry", type=Path, default=DEFAULT_TELEMETRY)
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument("--target-mapping", type=Path, default=DEFAULT_TARGET_MAPPING)
+    parser.add_argument(
+        "--nc-row-source",
+        choices=("raw", "csv"),
+        default="raw",
+        help="NC 행 입력: raw=원본 .H(기본, 빠름), csv=기존 nc_blocks.csv",
+    )
     args = parser.parse_args()
-    build_folder(args.nc_root, args.telemetry, args.output_root, args.target_mapping)
+    build_folder(
+        args.nc_root,
+        args.telemetry,
+        args.output_root,
+        args.target_mapping,
+        args.nc_row_source,
+    )
 
 
 if __name__ == "__main__":

@@ -144,6 +144,8 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
                 str(analysis_root / "nc telemetry match"),
                 "--target-mapping",
                 str(target_with_process),
+                "--nc-row-source",
+                "raw",
             ],
             [parsed_root, runtime_csv / "machining_telemetry.csv", target_with_process],
             [analysis_root / "nc telemetry match" / "_관리" / "telemetry_match_statistics.csv"],

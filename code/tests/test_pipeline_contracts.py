@@ -118,7 +118,7 @@ class TelemetryMatchingTests(unittest.TestCase):
             }
             output_dir = root / "output"
             summary = MATCHING.build_program_match(
-                block_path, event_path, telemetry, output_dir, "P/A.H"
+                block_path, event_path, telemetry, output_dir, "P/A.H", "csv"
             )
             self.assertEqual(summary["unmatched_telemetry_rows"], 1)
             matched_path = output_dir / "A.H_nc_blocks_telemetry_match.csv"
@@ -129,6 +129,25 @@ class TelemetryMatchingTests(unittest.TestCase):
             self.assertEqual(matched_rows[0]["nc_row_key"], "A.H::1")
             self.assertEqual(matched_rows[0]["telemetry_id"], "1")
             self.assertNotIn("raw_text", matched_rows[0])
+
+            raw_path = root / "A.H"
+            raw_path.write_text("10 L X0 Y0 Z0 F100\n", encoding="latin-1")
+            write_csv(
+                root / "A.H_file_metadata.csv",
+                ["source_path"],
+                [{"source_path": raw_path}],
+            )
+            raw_output = root / "raw_output"
+            raw_summary = MATCHING.build_program_match(
+                block_path, event_path, telemetry, raw_output, "P/A.H", "raw"
+            )
+            self.assertEqual(raw_summary["nc_row_source"], "raw")
+            with (raw_output / "A.H_nc_blocks_telemetry_match.csv").open(
+                encoding="utf-8-sig"
+            ) as handle:
+                raw_rows = list(csv.DictReader(handle))
+            self.assertEqual(raw_rows[0]["nc_row_key"], "A.H::1")
+            self.assertEqual(raw_rows[0]["telemetry_id"], "1")
 
 
 class CrossValidationTests(unittest.TestCase):
