@@ -44,6 +44,8 @@ OUTPUT_FIELDS = [
     "cut_seconds_min",
     "cut_seconds_max",
     "run_seconds_total",
+    "run_minutes_total",
+    "run_hours_total",
     "setup_seconds_total",
     "alarm_seconds_total",
     "observed_seconds_total",
@@ -187,6 +189,7 @@ def build_summary(source_path: Path, output_path: Path) -> int:
         clean_count = int(summary["clean_execution_count"])
         first_started_epoch = int(summary["first_started_epoch"])
         last_ended_epoch = int(summary["last_ended_epoch"])
+        run_total = float(summary["run_seconds_total"])
         output_rows.append(
             {
                 "program_name": summary["program_name"],
@@ -205,7 +208,9 @@ def build_summary(source_path: Path, output_path: Path) -> int:
                 "cut_minutes_mean": cut_total / execution_count / 60,
                 "cut_seconds_min": as_output_number(min(cuts)),
                 "cut_seconds_max": as_output_number(max(cuts)),
-                "run_seconds_total": as_output_number(float(summary["run_seconds_total"])),
+                "run_seconds_total": as_output_number(run_total),
+                "run_minutes_total": run_total / 60,
+                "run_hours_total": run_total / 3600,
                 "setup_seconds_total": as_output_number(float(summary["setup_seconds_total"])),
                 "alarm_seconds_total": as_output_number(float(summary["alarm_seconds_total"])),
                 "observed_seconds_total": as_output_number(float(summary["observed_seconds_total"])),

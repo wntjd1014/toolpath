@@ -108,7 +108,7 @@ def build_training_dataset(features_path, target_path, output_path, target_colum
                 unmatched_count += 1
                 continue
             output_row = dict(row)
-            output_row["run_seconds_total"] = target
+            output_row[target_column] = target
             rows.append(output_row)
             matched_keys.add(key)
 
@@ -116,7 +116,7 @@ def build_training_dataset(features_path, target_path, output_path, target_colum
         raise ValueError("No feature rows matched the target CSV")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    fields = list(feature_fields) + ["run_seconds_total"]
+    fields = list(feature_fields) + ([target_column] if target_column not in feature_fields else [])
     with output_path.open("w", newline="", encoding="utf-8-sig") as fh:
         writer = csv.DictWriter(fh, fieldnames=fields)
         writer.writeheader()
@@ -137,7 +137,7 @@ def main():
     parser.add_argument("--features", type=Path, default=DEFAULT_FEATURES)
     parser.add_argument("--target", type=Path, default=DEFAULT_TARGET)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--target-column", default="run_seconds_total")
+    parser.add_argument("--target-column", default="run_minutes_total")
     parser.add_argument("--min-clean-executions", type=float, default=0)
     args = parser.parse_args()
     build_training_dataset(

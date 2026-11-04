@@ -57,7 +57,7 @@ DETAIL_FIELDS = [
     "unmatched_rows",
     "execution_count",
     "clean_execution_count",
-    "run_seconds_total",
+    "run_minutes_total",
     "mapping_status",
     "note",
 ]
@@ -190,7 +190,7 @@ def base_record(program: dict[str, str], process_name: str) -> dict[str, object]
         "unmatched_rows": "",
         "execution_count": "",
         "clean_execution_count": "",
-        "run_seconds_total": "",
+        "run_minutes_total": "",
         "mapping_status": "",
         "note": "",
     }
@@ -296,9 +296,9 @@ def build_target_record(paths: DatasetPaths, program: dict[str, str], rows: list
     row = candidates[0]
     record["execution_count"] = row.get("execution_count", "")
     record["clean_execution_count"] = row.get("clean_execution_count", "")
-    record["run_seconds_total"] = row.get("run_seconds_total", "")
+    record["run_minutes_total"] = row.get("run_minutes_total", "")
     record["note"] = (record["note"] + "; " if record["note"] else "") + (
-        f"실행 {clean(row.get('execution_count'))}회, 실행 {clean(row.get('run_seconds_total'))}초"
+        f"실행 {clean(row.get('execution_count'))}회, 실행 {clean(row.get('run_minutes_total'))}분"
     )
     return record
 
@@ -505,12 +505,12 @@ def build_training_record(paths: DatasetPaths, program: dict[str, str], rows: li
     elif len(candidates) > 1:
         record["status"] = "검증 필요"
         record["note"] = f"학습 행 {len(candidates)}개"
-    elif as_number(candidates[0].get("run_seconds_total")) is None:
+    elif as_number(candidates[0].get("run_minutes_total")) is None:
         record["status"] = "검증 필요"
-        record["note"] = "run_seconds_total 공란 또는 숫자 아님"
+        record["note"] = "run_minutes_total 공란 또는 숫자 아님"
     else:
         record["status"] = "완료"
-        record["run_seconds_total"] = candidates[0].get("run_seconds_total", "")
+        record["run_minutes_total"] = candidates[0].get("run_minutes_total", "")
     return record
 
 

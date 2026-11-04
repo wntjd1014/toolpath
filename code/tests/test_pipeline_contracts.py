@@ -170,6 +170,17 @@ class CrossValidationTests(unittest.TestCase):
             ]
             self.assertEqual(len(containing_folds), 1)
 
+    def test_cv_predictions_use_requested_time_unit(self):
+        """Name prediction fields with the selected Target time unit."""
+        matrix = [[float(index), float(index % 2)] for index in range(6)]
+        targets = [float(index + 1) for index in range(6)]
+        metadata = [{"work_order": "A", "program_id": f"P/{index}.H"} for index in range(6)]
+        predictions = MODEL1.evaluate_cv(
+            matrix, targets, metadata, 2, 1.0, 0.1, 0.5, 10, 1, 42, "kfold", "minutes"
+        )
+        self.assertIn("actual_minutes", predictions[0])
+        self.assertNotIn("actual_seconds", predictions[0])
+
 
 class TargetAggregationTests(unittest.TestCase):
     def test_identical_duplicate_uses_execution_context(self):
@@ -245,6 +256,7 @@ class TargetAggregationTests(unittest.TestCase):
             self.assertEqual(result["execution_count"], "1")
             self.assertEqual(result["clean_execution_count"], "1")
             self.assertEqual(result["run_seconds_total"], "35")
+            self.assertAlmostEqual(float(result["run_minutes_total"]), 35 / 60)
 
     def test_training_includes_positive_interrupted_target_only(self):
         """Include positive targets without a clean completion and reject zero time."""
@@ -263,16 +275,17 @@ class TargetAggregationTests(unittest.TestCase):
             )
             write_csv(
                 targets,
-                ["program_file", "process_folder", "program_id", "mapping_status", "clean_execution_count", "run_seconds_total"],
+                ["program_file", "process_folder", "program_id", "mapping_status", "clean_execution_count", "run_minutes_total"],
                 [
-                    {"program_file": "A.H", "process_folder": "P", "program_id": "P/A.H", "mapping_status": "matched", "clean_execution_count": 0, "run_seconds_total": 10},
-                    {"program_file": "B.H", "process_folder": "P", "program_id": "P/B.H", "mapping_status": "matched", "clean_execution_count": 0, "run_seconds_total": 0},
+                    {"program_file": "A.H", "process_folder": "P", "program_id": "P/A.H", "mapping_status": "matched", "clean_execution_count": 0, "run_minutes_total": 10},
+                    {"program_file": "B.H", "process_folder": "P", "program_id": "P/B.H", "mapping_status": "matched", "clean_execution_count": 0, "run_minutes_total": 0},
                 ],
             )
-            DATASET.build_training_dataset(features, targets, output, "run_seconds_total", 0)
+            DATASET.build_training_dataset(features, targets, output, "run_minutes_total", 0)
             with output.open(encoding="utf-8-sig") as handle:
                 result = list(csv.DictReader(handle))
             self.assertEqual([row["program_id"] for row in result], ["P/A.H"])
+            self.assertEqual(result[0]["run_minutes_total"], "10.0")
 
 
 class PipelinePathTests(unittest.TestCase):
@@ -300,12 +313,21 @@ class PipelinePathTests(unittest.TestCase):
         """Use feature_engineering/acceleration_features.csv across pipeline and progress code."""
         with tempfile.TemporaryDirectory() as temp:
             paths = self.make_paths(Path(temp))
+            paths.data_root.mkdir(parents=True)
             stages = PIPELINE.build_stages(paths)
             acceleration = next(stage for stage in stages if stage.name == "가감속 Feature 생성")
             expected = paths.analysis_root / "feature_engineering" / "acceleration_features.csv"
             self.assertEqual(acceleration.outputs, [expected])
             telemetry = next(stage for stage in stages if stage.name == "NC와 Telemetry 매칭")
             self.assertIn("--target-mapping", telemetry.command)
+            training = next(stage for stage in stages if stage.name == "Model 1 학습 데이터 생성")
+            self.assertIn("run_minutes_total", training.command)
+            model1 = next(stage for stage in stages if stage.name == "Model 1 전체 학습")
+            visualization = next(stage for stage in stages if stage.name == "Model 1 시각화")
+            model2 = next(stage for stage in stages if stage.name == "Model 2 학습 및 Model 1 비교")
+            self.assertIn("run_minutes_total", model1.command)
+            self.assertIn("run_minutes_total", model2.command)
+            self.assertLess(stages.index(model1), stages.index(visualization))
 
             source = paths.data_root / "가감속 계산 data" / "A.H.json"
             source.parent.mkdir(parents=True)

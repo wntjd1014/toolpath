@@ -114,7 +114,7 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     mapped = read_rows(mapped_path, {"program_name", "program_id", "program_file", "process_folder", "mapping_status", "execution_count", "clean_execution_count", "interrupted_execution_count", "run_seconds_total"})
     issues = read_rows(issues_path, {"issue_type"})
     features = read_rows(features_path, {"program_id", "process_folder"})
-    training = read_rows(training_path, {"program_id", "run_seconds_total"})
+    training = read_rows(training_path, {"program_id", "run_minutes_total"})
 
     parsed_ids = {program_id(row["relative_path"]) for row in parsed}
     if parsed_ids != nc_ids or len(parsed) != len(nc_files):
@@ -168,8 +168,9 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
         raise ValueError("학습 CSV의 program_id가 현재 매칭·Feature·Target 조건과 다릅니다. 학습 CSV를 재생성하세요")
     for row in training:
         key = program_id(row["program_id"])
-        actual = number(row["run_seconds_total"])
+        actual = number(row["run_minutes_total"])
         expected = number(eligible[key]["run_seconds_total"])
+        expected = expected / 60 if expected is not None else None
         if actual is None or not math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-6):
             raise ValueError(f"학습 Target과 매칭 결과의 실행시간이 다릅니다: {key}")
 

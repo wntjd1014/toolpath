@@ -41,6 +41,7 @@ ISSUE_FIELDS = [
     "candidate_source_paths",
     "execution_count",
     "run_seconds_total",
+    "run_minutes_total",
     "mapping_status",
     "match_method",
     "match_score",
@@ -330,6 +331,8 @@ def aggregate_target_row(base_row, execution_rows):
         result[target_field] = as_output_number(
             sum(to_float(row.get(source_field)) for row in logical_rows)
         )
+    result["run_minutes_total"] = to_float(result["run_seconds_total"]) / 60
+    result["run_hours_total"] = to_float(result["run_seconds_total"]) / 3600
     if started:
         result["first_started_epoch"] = int(min(started))
         result["first_started_at_kst"] = epoch_to_kst(min(started))
@@ -373,6 +376,7 @@ def build_issue_rows(target_rows, source_index):
                 "candidate_source_paths": row.get("candidate_source_paths", ""),
                 "execution_count": row.get("execution_count", ""),
                 "run_seconds_total": row.get("run_seconds_total", ""),
+                "run_minutes_total": row.get("run_minutes_total", ""),
                 "mapping_status": status,
                 "match_method": row.get("match_method", ""),
                 "match_score": row.get("match_score", ""),
@@ -399,6 +403,7 @@ def build_issue_rows(target_rows, source_index):
                     "candidate_source_paths": source_path,
                     "execution_count": "",
                     "run_seconds_total": "",
+                    "run_minutes_total": "",
                     "mapping_status": "nc_only",
                     "action_required": "실행 이력 존재 여부 확인",
                 }
