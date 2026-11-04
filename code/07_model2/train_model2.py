@@ -4,11 +4,12 @@ Run:
     python "C:\Users\admin\Desktop\toolpath\code\07_model2\train_model2.py"
 
 Output:
-    분석 데이터/model2/models/model2_N/
+    단일 데이터셋: 분석 데이터/model2/models/<작업번호>_N/
+    전체 데이터셋: 분석 데이터/model2/models/total_N/
       nc_only/with_process/
       nc_only/without_process/
-      nc_accel/with_process/
-      nc_accel/without_process/
+      nc_acceleration/with_process/
+      nc_acceleration/without_process/
 """
 
 from __future__ import annotations
@@ -52,26 +53,25 @@ def assert_paired_datasets(nc_only_paths: list[Path], nc_accel_paths: list[Path]
         raise ValueError(f"Dataset pairs do not match: nc_only={only_names}, nc_accel={accel_names}")
 
 
-def model_paths(output_dir: Path, prefix: str) -> dict[str, Path]:
+def model_paths(output_dir: Path) -> dict[str, Path]:
     """Build all output paths for one compared model."""
     return {
-        "model": output_dir / f"{prefix}_ridge.pkl",
-        "metrics": output_dir / f"{prefix}_metrics.csv",
-        "predictions": output_dir / f"{prefix}_cv_predictions.csv",
-        "coefficients": output_dir / f"{prefix}_coefficients.csv",
-        "config": output_dir / f"{prefix}_config.json",
+        "model": output_dir / "models" / "ridge.pkl",
+        "metrics": output_dir / "metrics.csv",
+        "predictions": output_dir / "cv_predictions.csv",
+        "coefficients": output_dir / "weights" / "ridge_coefficients.csv",
+        "config": output_dir / "config.json",
     }
 
 
 def run_training(
     dataset_paths: list[Path],
     output_dir: Path,
-    prefix: str,
     args,
     include_process: bool,
 ) -> dict[str, Path]:
     """Train one feature set with an explicit process-feature mode."""
-    paths = model_paths(output_dir, prefix)
+    paths = model_paths(output_dir)
     train_model(
         dataset_paths,
         output_dir,
@@ -89,7 +89,6 @@ def run_training(
         args.extra_trees_estimators,
         args.extra_trees_min_samples_leaf,
         args.seed,
-        prefix,
         args.cv_mode,
     )
     return paths
@@ -153,23 +152,22 @@ def main() -> None:
     args = parser.parse_args()
 
     dataset_root = args.dataset_root or args.analysis_root / "model2" / "datasets"
-    output_root = args.output_root or create_run_dir(args.analysis_root / "model2" / "models", "model2")
+    run_name = args.dataset if args.dataset else "total"
+    output_root = args.output_root or create_run_dir(args.analysis_root / "model2" / "models", run_name)
     nc_only_paths = discover_datasets(dataset_root, "nc_only", args.dataset)
     nc_accel_paths = discover_datasets(dataset_root, "nc_accel", args.dataset)
     assert_paired_datasets(nc_only_paths, nc_accel_paths)
     args.target_column = resolve_target_column(nc_only_paths, args.target_column)
 
     trained = []
-    for feature_set, dataset_paths, base_prefix in (
-        ("nc_only", nc_only_paths, "model1_common"),
-        ("nc_plus_acceleration", nc_accel_paths, "model2"),
+    for feature_set, dataset_paths in (
+        ("nc_only", nc_only_paths),
+        ("nc_acceleration", nc_accel_paths),
     ):
         for include_process, process_mode in ((True, "with_process"), (False, "without_process")):
-            prefix = f"{base_prefix}_{process_mode}"
             paths = run_training(
                 dataset_paths,
                 output_root / feature_set / process_mode,
-                prefix,
                 args,
                 include_process,
             )
@@ -178,7 +176,7 @@ def main() -> None:
     reference = trained[0][2]["predictions"]
     for _, _, paths in trained[1:]:
         validate_cv_alignment(reference, paths["predictions"])
-    comparison_path = output_root / "model1_vs_model2_process_modes_metrics.csv"
+    comparison_path = output_root / "feature_set_process_mode_metrics.csv"
     write_comparison(
         comparison_path,
         [

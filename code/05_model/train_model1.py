@@ -20,7 +20,7 @@
 - 입력: NC 파일에서 추출한 수치형 Feature와 공정명 원-핫 인코딩(포함/제외 두 Variant)
 - Target: model1_training_<작업번호>.csv의 run_minutes_total
   (학습 CSV에 없으면 Model 1 학습 데이터 생성 단계를 다시 실행)
-- 모델: 평균·중앙값 기준, Ridge, ElasticNet, ExtraTrees 회귀를 비교
+- 모델: 중앙값 기준, Ridge, ElasticNet, ExtraTrees 회귀를 비교
 - 검증: seed가 고정된 5-Fold 교차검증
 - 선택 검증: --cv-mode group-kfold로 작업번호 단위 GroupKFold
 - program_id, program_file, 작업번호별 공정 숫자 코드는 입력에서 제외
@@ -31,10 +31,9 @@
 
 주요 결과 파일
 --------------
-- model1/models/model1_N/with_process/model1_with_process_*.{pkl,csv,json}
-- model1/models/model1_N/without_process/model1_without_process_*.{pkl,csv,json}
-- model1/models/model1_N/model1_process_mode_metrics.csv
-- 실행할 때마다 model1_1, model1_2 순서로 새 폴더를 생성한다.
+- 단일 데이터셋: model1/models/<작업번호>_N/
+- 전체 데이터셋: model1/models/total_N/
+- 각 Variant 아래 models, weights, config.json, metrics.csv, cv_predictions.csv를 저장한다.
 - 실행할 때 공정명 포함 모델과 공정명 제외 모델을 모두 같은 Fold로 학습한다.
 """
 
@@ -407,7 +406,6 @@ def evaluate_cv(matrix, targets, metadata, folds, alpha, elasticnet_alpha, l1_ra
         )
         extra_trees.fit(scaled_train, train_targets)
         extra_trees_predictions = extra_trees.predict(scaled_validation).tolist()
-        mean_prediction = sum(train_targets) / len(train_targets)
         median_prediction = median(train_targets)
         for index, actual, ridge_prediction, elasticnet_prediction, extra_trees_prediction in zip(
             validation_indices,
@@ -421,7 +419,6 @@ def evaluate_cv(matrix, targets, metadata, folds, alpha, elasticnet_alpha, l1_ra
                     **metadata[index],
                     "fold": fold_number,
                     f"actual_{target_unit}": actual,
-                    f"baseline_mean_{target_unit}": mean_prediction,
                     f"baseline_median_{target_unit}": median_prediction,
                     f"ridge_{target_unit}": ridge_prediction,
                     f"elasticnet_{target_unit}": elasticnet_prediction,
@@ -441,7 +438,7 @@ def write_csv(path, fieldnames, rows):
         writer.writerows(rows)
 
 
-def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions_path, coefficients_path, config_path, target_column, include_process, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed, artifact_prefix="model1", cv_mode="kfold"):
+def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions_path, coefficients_path, config_path, target_column, include_process, folds, alpha, elasticnet_alpha, l1_ratio, extra_trees_estimators, extra_trees_min_samples_leaf, seed, cv_mode="kfold"):
     """Train and evaluate the total-machining-time Model 1 PoC."""
     fields, rows = load_training_datasets(dataset_paths, target_column)
     feature_names, matrix, targets, metadata = build_feature_matrix(rows, fields, target_column, include_process)
@@ -466,7 +463,6 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
     actual_fold_count = max(row["fold"] for row in cv_predictions)
     metric_rows = []
     for model_name, prediction_field in [
-        ("baseline_mean", f"baseline_mean_{target_unit}"),
         ("baseline_median", f"baseline_median_{target_unit}"),
         ("ridge", f"ridge_{target_unit}"),
         ("elasticnet", f"elasticnet_{target_unit}"),
@@ -524,7 +520,8 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
     with model_path.open("wb") as fh:
         pickle.dump(model_payload, fh)
 
-    elasticnet_model_path = output_dir / f"{artifact_prefix}_elasticnet.pkl"
+    elasticnet_model_path = output_dir / "models" / "elasticnet.pkl"
+    elasticnet_model_path.parent.mkdir(parents=True, exist_ok=True)
     with elasticnet_model_path.open("wb") as fh:
         pickle.dump(
             {
@@ -540,7 +537,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
             fh,
         )
 
-    extra_trees_model_path = output_dir / f"{artifact_prefix}_extra_trees.pkl"
+    extra_trees_model_path = output_dir / "models" / "extra_trees.pkl"
     with extra_trees_model_path.open("wb") as fh:
         pickle.dump(
             {
@@ -581,7 +578,6 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
             "process_folder",
             "fold",
             f"actual_{target_unit}",
-            f"baseline_mean_{target_unit}",
             f"baseline_median_{target_unit}",
             f"ridge_{target_unit}",
             f"elasticnet_{target_unit}",
@@ -605,7 +601,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
             reverse=True,
         ),
     )
-    elasticnet_coefficients_path = output_dir / f"{artifact_prefix}_elasticnet_coefficients.csv"
+    elasticnet_coefficients_path = output_dir / "weights" / "elasticnet_coefficients.csv"
     write_csv(
         elasticnet_coefficients_path,
         ["feature", "coefficient", "absolute_coefficient"],
@@ -622,7 +618,7 @@ def train_model(dataset_paths, output_dir, model_path, metrics_path, predictions
             reverse=True,
         ),
     )
-    extra_trees_importances_path = output_dir / f"{artifact_prefix}_extra_trees_importances.csv"
+    extra_trees_importances_path = output_dir / "weights" / "extra_trees_importances.csv"
     write_csv(
         extra_trees_importances_path,
         ["feature", "importance"],
@@ -718,20 +714,20 @@ def main():
                 f"학습용 CSV를 찾지 못했습니다: {args.analysis_root}/model1/datasets/model1_training_*.csv"
             )
     target_column = resolve_target_column(dataset_paths, args.target_column)
-    output_dir = args.output_dir or create_run_dir(args.analysis_root / "model1" / "models", "model1")
+    run_name = work_order_from_dataset_path(args.dataset) if args.dataset else "total"
+    output_dir = args.output_dir or create_run_dir(args.analysis_root / "model1" / "models", run_name)
     metric_sources = []
     for include_process, process_mode in ((True, "with_process"), (False, "without_process")):
         variant_dir = output_dir / process_mode
-        prefix = f"model1_{process_mode}"
-        metric_path = variant_dir / f"{prefix}_metrics.csv"
+        metric_path = variant_dir / "metrics.csv"
         train_model(
             dataset_paths,
             variant_dir,
-            variant_dir / f"{prefix}_ridge.pkl",
+            variant_dir / "models" / "ridge.pkl",
             metric_path,
-            variant_dir / f"{prefix}_cv_predictions.csv",
-            variant_dir / f"{prefix}_coefficients.csv",
-            variant_dir / f"{prefix}_config.json",
+            variant_dir / "cv_predictions.csv",
+            variant_dir / "weights" / "ridge_coefficients.csv",
+            variant_dir / "config.json",
             target_column,
             include_process,
             args.folds,
@@ -741,11 +737,10 @@ def main():
             args.extra_trees_estimators,
             args.extra_trees_min_samples_leaf,
             args.seed,
-            artifact_prefix=prefix,
             cv_mode=args.cv_mode,
         )
         metric_sources.append((process_mode, metric_path))
-    comparison_path = output_dir / "model1_process_mode_metrics.csv"
+    comparison_path = output_dir / "process_mode_metrics.csv"
     write_process_mode_comparison(comparison_path, metric_sources)
     print(f"comparison={comparison_path}")
 

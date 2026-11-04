@@ -61,7 +61,7 @@ def ask_to_run(stage: Stage, index: int, total: int) -> str:
     return "run"
 
 
-def build_stages(paths: DatasetPaths) -> list[Stage]:
+def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
     """Build the ordered commands and paths from one shared path object."""
     work_root = paths.work_root
     dataset = paths.dataset_name
@@ -242,7 +242,7 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
                 "run_minutes_total",
             ],
             [training],
-            [analysis_base_root / "model1" / "models" / "model1_N"],
+            [analysis_base_root / "model1" / "models" / f"{dataset}_N"],
             phase="model",
         ),
         Stage(
@@ -268,9 +268,11 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
                 str(analysis_base_root),
                 "--target-column",
                 "run_minutes_total",
+                "--cv-mode",
+                cv_mode,
             ],
             model1_training_inputs,
-            [analysis_base_root / "model1" / "models" / "model1_N"],
+            [analysis_base_root / "model1" / "models" / "total_N"],
             phase="model",
         ),
         Stage(
@@ -325,7 +327,28 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
                 model2_datasets_root / "nc_only" / training.name,
                 model2_datasets_root / "nc_accel" / training.name,
             ],
-            [analysis_base_root / "model2" / "models" / "model2_N"],
+            [analysis_base_root / "model2" / "models" / f"{dataset}_N"],
+            phase="model",
+        ),
+        Stage(
+            "Model 2 입력 데이터셋 시각화",
+            code_root / "07_model2" / "visualize_model2.py",
+            [
+                sys.executable,
+                str(code_root / "07_model2" / "visualize_model2.py"),
+                "--analysis-root",
+                str(analysis_base_root),
+                "--dataset-root",
+                str(model2_datasets_root),
+                "--dataset",
+                dataset,
+            ],
+            [
+                model2_datasets_root / "nc_only" / training.name,
+                model2_datasets_root / "nc_accel" / training.name,
+                analysis_base_root / "model2" / "models",
+            ],
+            [analysis_base_root / "model2" / "models" / f"{dataset}_N" / "visualizations"],
             phase="model",
         ),
         Stage(
@@ -355,9 +378,30 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
                 str(model2_datasets_root),
                 "--target-column",
                 "run_minutes_total",
+                "--cv-mode",
+                cv_mode,
             ],
             [model2_datasets_root / "nc_only", model2_datasets_root / "nc_accel"],
-            [analysis_base_root / "model2" / "models" / "model2_N"],
+            [analysis_base_root / "model2" / "models" / "total_N"],
+            phase="model",
+        ),
+        Stage(
+            "Model 2 전체 시각화",
+            code_root / "07_model2" / "visualize_model2.py",
+            [
+                sys.executable,
+                str(code_root / "07_model2" / "visualize_model2.py"),
+                "--analysis-root",
+                str(analysis_base_root),
+                "--dataset-root",
+                str(model2_datasets_root),
+            ],
+            [
+                model2_datasets_root / "nc_only",
+                model2_datasets_root / "nc_accel",
+                analysis_base_root / "model2" / "models",
+            ],
+            [analysis_base_root / "model2" / "models" / "total_N" / "visualizations"],
             phase="model",
         ),
     ]
@@ -437,6 +481,27 @@ def choose_mode() -> str:
         print("1, 2, 3 또는 Q를 입력하세요.")
 
 
+def choose_cv_mode() -> str:
+    """Ask how to split work orders for combined-model validation."""
+    options = {
+        "1": "kfold",
+        "2": "group-kfold",
+        "kfold": "kfold",
+        "group-kfold": "group-kfold",
+    }
+    while True:
+        print("\n전체 작업번호 통합 학습의 검증 방식 선택")
+        print("  1. K-Fold: 프로그램 행을 무작위로 분할")
+        print("  2. GroupKFold: 작업번호 단위로 분리")
+        print("  단일 작업번호 학습은 K-Fold를 사용합니다.")
+        answer = input("선택 [1/2/Q]: ").strip().lower()
+        if answer in {"q", "quit", "exit", "종료"}:
+            return "quit"
+        if answer in options:
+            return options[answer]
+        print("1, 2 또는 Q를 입력하세요.")
+
+
 def main() -> int:
     """Run each available pipeline stage after user confirmation."""
     args = parse_args()
@@ -454,9 +519,15 @@ def main() -> int:
     if mode == "quit":
         print("실행을 종료했습니다.")
         return 0
+    cv_mode = "kfold"
+    if mode in {"model", "all"}:
+        cv_mode = choose_cv_mode()
+        if cv_mode == "quit":
+            print("실행을 종료했습니다.")
+            return 0
     stages = [
         stage
-        for stage in build_stages(paths)
+        for stage in build_stages(paths, cv_mode)
         if mode == "all" or stage.phase == mode
     ]
     assert stages and all(stage.command for stage in stages), "Pipeline stage definition is empty"
@@ -467,6 +538,8 @@ def main() -> int:
     print(f"분석 데이터: {paths.analysis_root}")
     print(f"가공 Runtime: {paths.runtime_root}")
     print(f"실행 범위: {mode}")
+    if mode in {"model", "all"}:
+        print(f"전체 학습 검증 방식: {cv_mode}")
 
     completed = 0
     skipped = 0
