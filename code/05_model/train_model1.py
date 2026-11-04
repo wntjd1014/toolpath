@@ -18,8 +18,8 @@
 기본 모델
 ---------
 - 입력: NC 파일에서 추출한 수치형 Feature와 공정명 원-핫 인코딩(포함/제외 두 Variant)
-- Target: model1_training_<작업번호>.csv의 run_minutes_total 또는 run_seconds_total
-  (기본값은 CSV Header를 보고 자동 선택)
+- Target: model1_training_<작업번호>.csv의 run_minutes_total
+  (학습 CSV에 없으면 Model 1 학습 데이터 생성 단계를 다시 실행)
 - 모델: 평균·중앙값 기준, Ridge, ElasticNet, ExtraTrees 회귀를 비교
 - 검증: seed가 고정된 5-Fold 교차검증
 - 선택 검증: --cv-mode group-kfold로 작업번호 단위 GroupKFold
@@ -98,18 +98,20 @@ def read_dataset(path, target_column):
     return fields, rows
 
 
-def resolve_target_column(dataset_paths, requested=None):
-    """Resolve an explicit Target or the first supported Target in the CSV Header."""
-    if requested:
-        return requested
-    candidates = ("run_minutes_total", "run_seconds_total")
+def resolve_target_column(dataset_paths, requested="run_minutes_total"):
+    """Require one explicit Target column in every training CSV."""
+    target_column = requested or "run_minutes_total"
+    missing_paths = []
     for path in dataset_paths:
         with Path(path).open("r", encoding="utf-8-sig", newline="") as fh:
-            fields = next(csv.reader(fh), [])
-        for candidate in candidates:
-            if candidate in fields:
-                return candidate
-    raise ValueError(f"지원 Target 열을 찾지 못했습니다: {candidates}")
+            if target_column not in set(next(csv.reader(fh), [])):
+                missing_paths.append(str(path))
+    if missing_paths:
+        raise ValueError(
+            f"학습 CSV에 {target_column} 열이 없습니다. Model 1 학습 데이터 생성 단계를 다시 실행하세요: "
+            + ", ".join(missing_paths)
+        )
+    return target_column
 
 
 def discover_training_datasets(analysis_root):
@@ -696,7 +698,7 @@ def main():
     parser.add_argument("--analysis-root", type=Path, default=DEFAULT_ANALYSIS_ROOT, help="작업번호 폴더들이 있는 분석 데이터 루트")
     parser.add_argument("--dataset", type=Path, default=None, help="단일 model1_training_<작업번호>.csv 경로. 지정하면 analysis-root 탐색을 사용하지 않음")
     parser.add_argument("--output-dir", type=Path, default=None, help="모델 결과 저장 폴더")
-    parser.add_argument("--target-column", default=None, help="Target 열. 생략하면 run_minutes_total/run_seconds_total을 자동 선택")
+    parser.add_argument("--target-column", default="run_minutes_total", help="Target 열. 기본값: run_minutes_total")
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--cv-mode", choices=("kfold", "group-kfold"), default="kfold")
     parser.add_argument("--alpha", type=float, default=10.0)

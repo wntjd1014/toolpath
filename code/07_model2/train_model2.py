@@ -134,7 +134,7 @@ def main() -> None:
     parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT)
     parser.add_argument("--dataset-root", type=Path)
     parser.add_argument("--output-root", type=Path)
-    parser.add_argument("--target-column", default=None, help="Target 열. 생략하면 run_minutes_total/run_seconds_total을 자동 선택")
+    parser.add_argument("--target-column", default="run_minutes_total", help="Target 열. 기본값: run_minutes_total")
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--cv-mode", choices=("kfold", "group-kfold"), default="kfold")
     parser.add_argument("--alpha", type=float, default=10.0)
