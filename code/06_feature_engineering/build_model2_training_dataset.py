@@ -114,9 +114,15 @@ def build_work_order_dataset(model1_path: Path, acceleration_path: Path, nc_only
     return len(model1_rows), len(nc_accel_rows)
 
 
-def build_all_datasets(analysis_root: Path, output_root: Path) -> None:
-    """Build paired Model 1 and Model 2 datasets for every work order."""
-    model1_paths = sorted((analysis_root / "model1" / "datasets").glob("model1_training_*.csv"))
+def build_all_datasets(analysis_root: Path, output_root: Path, dataset: str | None = None) -> None:
+    """Build paired Model 1 and Model 2 datasets for one or every work order."""
+    dataset_root = analysis_root / "model1" / "datasets"
+    model1_paths = (
+        [dataset_root / f"model1_training_{dataset}.csv"]
+        if dataset
+        else sorted(dataset_root.glob("model1_training_*.csv"))
+    )
+    model1_paths = [path for path in model1_paths if path.is_file()]
     if not model1_paths:
         raise FileNotFoundError(f"No Model 1 datasets found under: {analysis_root}")
 
@@ -146,9 +152,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build paired Model 1 and Model 2 datasets.")
     parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT)
     parser.add_argument("--output-root", type=Path)
+    parser.add_argument("--dataset", help="단일 작업번호. 생략하면 전체 작업번호")
     args = parser.parse_args()
     output_root = args.output_root or args.analysis_root / "model2" / "datasets"
-    build_all_datasets(args.analysis_root, output_root)
+    build_all_datasets(args.analysis_root, output_root, args.dataset)
 
 
 if __name__ == "__main__":

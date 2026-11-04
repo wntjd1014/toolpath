@@ -231,6 +231,34 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
             [analysis_root / "통계" / "전처리_요약통계.csv", analysis_root / "통계" / "공정별_요약통계.csv"],
         ),
         Stage(
+            "Model 1 입력 데이터셋 학습",
+            code_root / "05_model" / "train_model1.py",
+            [
+                sys.executable,
+                str(code_root / "05_model" / "train_model1.py"),
+                "--dataset",
+                str(training),
+                "--target-column",
+                "run_minutes_total",
+            ],
+            [training],
+            [analysis_base_root / "model1" / "models" / "model1_N"],
+            phase="model",
+        ),
+        Stage(
+            "Model 1 입력 데이터셋 시각화",
+            code_root / "05_model" / "visualize_model1.py",
+            [
+                sys.executable,
+                str(code_root / "05_model" / "visualize_model1.py"),
+                "--dataset",
+                str(training),
+            ],
+            [training, analysis_base_root / "model1" / "models"],
+            [analysis_base_root / "model1" / "models"],
+            phase="model",
+        ),
+        Stage(
             "Model 1 전체 학습",
             code_root / "05_model" / "train_model1.py",
             [
@@ -246,7 +274,7 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
             phase="model",
         ),
         Stage(
-            "Model 1 시각화",
+            "Model 1 전체 시각화",
             code_root / "05_model" / "visualize_model1.py",
             [
                 sys.executable,
@@ -259,7 +287,49 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
             phase="model",
         ),
         Stage(
-            "Model 2 학습 데이터 생성",
+            "Model 2 입력 데이터셋 학습 데이터 생성",
+            code_root / "06_feature_engineering" / "build_model2_training_dataset.py",
+            [
+                sys.executable,
+                str(code_root / "06_feature_engineering" / "build_model2_training_dataset.py"),
+                "--analysis-root",
+                str(analysis_base_root),
+                "--output-root",
+                str(model2_datasets_root),
+                "--dataset",
+                dataset,
+            ],
+            [training, analysis_root / "feature_engineering" / "acceleration_features.csv"],
+            [
+                model2_datasets_root / "nc_only" / training.name,
+                model2_datasets_root / "nc_accel" / training.name,
+            ],
+            phase="model",
+        ),
+        Stage(
+            "Model 2 입력 데이터셋 학습 및 Model 1 비교",
+            code_root / "07_model2" / "train_model2.py",
+            [
+                sys.executable,
+                str(code_root / "07_model2" / "train_model2.py"),
+                "--analysis-root",
+                str(analysis_base_root),
+                "--dataset-root",
+                str(model2_datasets_root),
+                "--dataset",
+                dataset,
+                "--target-column",
+                "run_minutes_total",
+            ],
+            [
+                model2_datasets_root / "nc_only" / training.name,
+                model2_datasets_root / "nc_accel" / training.name,
+            ],
+            [analysis_base_root / "model2" / "models" / "model2_N"],
+            phase="model",
+        ),
+        Stage(
+            "Model 2 전체 학습 데이터 생성",
             code_root / "06_feature_engineering" / "build_model2_training_dataset.py",
             [
                 sys.executable,
@@ -274,7 +344,7 @@ def build_stages(paths: DatasetPaths) -> list[Stage]:
             phase="model",
         ),
         Stage(
-            "Model 2 학습 및 Model 1 비교",
+            "Model 2 전체 학습 및 Model 1 비교",
             code_root / "07_model2" / "train_model2.py",
             [
                 sys.executable,

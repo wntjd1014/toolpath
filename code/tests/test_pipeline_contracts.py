@@ -29,6 +29,8 @@ def load_module(name: str, relative_path: str):
 FEATURES = load_module("test_build_program_features", "04_features/build_program_features.py")
 MATCHING = load_module("test_build_nc_telemetry_match", "03_matching/build_nc_telemetry_match.py")
 MODEL1 = load_module("test_train_model1", "05_model/train_model1.py")
+MODEL2_DATASET = load_module("test_build_model2_training_dataset", "06_feature_engineering/build_model2_training_dataset.py")
+MODEL2 = load_module("test_train_model2", "07_model2/train_model2.py")
 PIPELINE = load_module("test_run_toolpath_pipeline", "common/run_toolpath_pipeline.py")
 PROGRESS = load_module("test_build_process_progress", "common/build_process_progress.py")
 TARGET = load_module("test_build_program_machining_time", "02_target/build_program_machining_time.py")
@@ -181,6 +183,14 @@ class CrossValidationTests(unittest.TestCase):
         self.assertIn("actual_minutes", predictions[0])
         self.assertNotIn("actual_seconds", predictions[0])
 
+    def test_training_requires_minutes_target(self):
+        """Reject a legacy seconds-only training CSV instead of silently falling back."""
+        with tempfile.TemporaryDirectory() as temp:
+            dataset = Path(temp) / "model1_training_JOB.csv"
+            write_csv(dataset, ["program_id", "run_seconds_total"], [{"program_id": "P/A.H", "run_seconds_total": 60}])
+            with self.assertRaisesRegex(ValueError, "run_minutes_total"):
+                MODEL1.resolve_target_column([dataset])
+
 
 class TargetAggregationTests(unittest.TestCase):
     def test_identical_duplicate_uses_execution_context(self):
@@ -322,11 +332,25 @@ class PipelinePathTests(unittest.TestCase):
             self.assertIn("--target-mapping", telemetry.command)
             training = next(stage for stage in stages if stage.name == "Model 1 학습 데이터 생성")
             self.assertIn("run_minutes_total", training.command)
+            single_model1 = next(stage for stage in stages if stage.name == "Model 1 입력 데이터셋 학습")
+            single_visualization = next(stage for stage in stages if stage.name == "Model 1 입력 데이터셋 시각화")
             model1 = next(stage for stage in stages if stage.name == "Model 1 전체 학습")
-            visualization = next(stage for stage in stages if stage.name == "Model 1 시각화")
-            model2 = next(stage for stage in stages if stage.name == "Model 2 학습 및 Model 1 비교")
+            visualization = next(stage for stage in stages if stage.name == "Model 1 전체 시각화")
+            single_model2_data = next(stage for stage in stages if stage.name == "Model 2 입력 데이터셋 학습 데이터 생성")
+            single_model2 = next(stage for stage in stages if stage.name == "Model 2 입력 데이터셋 학습 및 Model 1 비교")
+            model2 = next(stage for stage in stages if stage.name == "Model 2 전체 학습 및 Model 1 비교")
+            self.assertIn("--dataset", single_model1.command)
+            self.assertIn(str(paths.model_root / "datasets" / "model1_training_JOB.csv"), single_model1.command)
+            self.assertIn("--dataset", single_visualization.command)
+            self.assertIn(str(paths.model_root / "datasets" / "model1_training_JOB.csv"), single_visualization.command)
             self.assertIn("run_minutes_total", model1.command)
+            self.assertIn("--dataset", single_model2_data.command)
+            self.assertIn("JOB", single_model2_data.command)
+            self.assertIn("--dataset", single_model2.command)
+            self.assertIn("JOB", single_model2.command)
             self.assertIn("run_minutes_total", model2.command)
+            self.assertLess(stages.index(single_model1), stages.index(single_visualization))
+            self.assertLess(stages.index(single_visualization), stages.index(model1))
             self.assertLess(stages.index(model1), stages.index(visualization))
 
             source = paths.data_root / "가감속 계산 data" / "A.H.json"
@@ -339,6 +363,28 @@ class PipelinePathTests(unittest.TestCase):
             )
             self.assertEqual(record["status"], "완료")
             self.assertEqual(record["output_exists"], "Y")
+
+    def test_model2_single_dataset_build_and_discovery(self):
+        """Build and discover only the selected Model 2 work order."""
+        with tempfile.TemporaryDirectory() as temp:
+            analysis = Path(temp) / "분석 데이터"
+            model1_root = analysis / "model1" / "datasets"
+            fields = ["program_id", "run_minutes_total"]
+            write_csv(model1_root / "model1_training_JOB.csv", fields, [{"program_id": "P/A.H", "run_minutes_total": 1}])
+            write_csv(model1_root / "model1_training_OTHER.csv", fields, [{"program_id": "P/B.H", "run_minutes_total": 2}])
+            acceleration_fields = ["program_id", "accel_status", *MODEL2_DATASET.ACCEL_FEATURES]
+            acceleration_row = {"program_id": "P/A.H", "accel_status": "success"}
+            acceleration_row.update({field: 0.1 for field in MODEL2_DATASET.ACCEL_FEATURES})
+            write_csv(
+                analysis / "JOB" / "feature_engineering" / "acceleration_features.csv",
+                acceleration_fields,
+                [acceleration_row],
+            )
+            output = analysis / "model2" / "datasets"
+            MODEL2_DATASET.build_all_datasets(analysis, output, "JOB")
+            selected = MODEL2.discover_datasets(output, "nc_only", "JOB")
+            self.assertEqual([path.name for path in selected], ["model1_training_JOB.csv"])
+            self.assertFalse((output / "nc_only" / "model1_training_OTHER.csv").exists())
 
 
 if __name__ == "__main__":

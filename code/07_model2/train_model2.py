@@ -30,9 +30,15 @@ from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
 from train_model1 import resolve_target_column, train_model  # noqa: E402
 
 
-def discover_datasets(dataset_root: Path, feature_set: str) -> list[Path]:
-    """Find paired work-order datasets for one Feature set."""
-    paths = sorted((dataset_root / feature_set).glob("model1_training_*.csv"))
+def discover_datasets(dataset_root: Path, feature_set: str, dataset: str | None = None) -> list[Path]:
+    """Find one or every paired work-order dataset for one Feature set."""
+    feature_root = dataset_root / feature_set
+    paths = (
+        [feature_root / f"model1_training_{dataset}.csv"]
+        if dataset
+        else sorted(feature_root.glob("model1_training_*.csv"))
+    )
+    paths = [path for path in paths if path.is_file()]
     if not paths:
         raise FileNotFoundError(f"No datasets found: {dataset_root / feature_set}")
     return paths
@@ -133,6 +139,7 @@ def main() -> None:
     )
     parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT)
     parser.add_argument("--dataset-root", type=Path)
+    parser.add_argument("--dataset", help="단일 작업번호. 생략하면 전체 작업번호")
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--target-column", default="run_minutes_total", help="Target 열. 기본값: run_minutes_total")
     parser.add_argument("--folds", type=int, default=5)
@@ -147,8 +154,8 @@ def main() -> None:
 
     dataset_root = args.dataset_root or args.analysis_root / "model2" / "datasets"
     output_root = args.output_root or create_run_dir(args.analysis_root / "model2" / "models", "model2")
-    nc_only_paths = discover_datasets(dataset_root, "nc_only")
-    nc_accel_paths = discover_datasets(dataset_root, "nc_accel")
+    nc_only_paths = discover_datasets(dataset_root, "nc_only", args.dataset)
+    nc_accel_paths = discover_datasets(dataset_root, "nc_accel", args.dataset)
     assert_paired_datasets(nc_only_paths, nc_accel_paths)
     args.target_column = resolve_target_column(nc_only_paths, args.target_column)
 
