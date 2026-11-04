@@ -11,11 +11,11 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import ANALYSIS_ROOT, DATASET_NAME, MODEL_ROOT  # noqa: E402
+from common.paths import DATASET_NAME, MODEL1_PATHS, PARSED_NC_ROOT  # noqa: E402
 
 
-DEFAULT_INPUT_ROOT = ANALYSIS_ROOT / "nc data"
-DEFAULT_OUTPUT = MODEL_ROOT / "features" / f"program_features_{DATASET_NAME}.csv"
+DEFAULT_INPUT_ROOT = PARSED_NC_ROOT
+DEFAULT_OUTPUT = MODEL1_PATHS.features_root / f"program_features_{DATASET_NAME}.csv"
 
 
 def to_float(value):

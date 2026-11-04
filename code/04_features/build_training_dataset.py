@@ -10,13 +10,12 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import ANALYSIS_ROOT, DATASET_NAME, MODEL_ROOT  # noqa: E402
+from common.paths import DATASET_NAME, MODEL1_PATHS, PREPROCESSING_ROOT  # noqa: E402
 
 
-DEFAULT_FEATURES = MODEL_ROOT / "features" / f"program_features_{DATASET_NAME}.csv"
-DEFAULT_TARGET = ANALYSIS_ROOT / "preprocessing" / "program_machining_time_with_process.csv"
-LEGACY_TARGET = ANALYSIS_ROOT / "공통" / "program_machining_time_with_process.csv"
-DEFAULT_OUTPUT = MODEL_ROOT / "datasets" / f"model1_training_{DATASET_NAME}.csv"
+DEFAULT_FEATURES = MODEL1_PATHS.features_root / f"program_features_{DATASET_NAME}.csv"
+DEFAULT_TARGET = PREPROCESSING_ROOT / "program_machining_time_with_process.csv"
+DEFAULT_OUTPUT = MODEL1_PATHS.datasets_root / f"model1_training_{DATASET_NAME}.csv"
 
 
 def normalize_program_id(value):
@@ -45,19 +44,9 @@ def to_float(value):
         return None
 
 
-def resolve_target_path(target_path):
-    """Use the process-aware target path or the legacy process-aware location."""
-    target_path = Path(target_path)
-    if target_path.exists():
-        return target_path
-    if target_path == DEFAULT_TARGET and LEGACY_TARGET.exists():
-        return LEGACY_TARGET
-    return target_path
-
-
 def read_targets(target_path, target_column, min_clean_executions):
     """Read valid program targets indexed by normalized program ID."""
-    target_path = resolve_target_path(target_path)
+    target_path = Path(target_path)
     if not target_path.exists():
         raise FileNotFoundError(f"Target CSV not found: {target_path}")
 

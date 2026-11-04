@@ -28,7 +28,7 @@ for root in (CODE_ROOT, MODEL1_CODE_ROOT, MODEL2_CODE_ROOT):
         sys.path.insert(0, str(root))
 
 from common.model_runs import latest_run_dir  # noqa: E402
-from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
+from common.paths import ANALYSIS_BASE_ROOT, get_model_paths  # noqa: E402
 from train_model2 import discover_datasets  # noqa: E402
 from visualize_model1 import visualize_variant  # noqa: E402
 
@@ -44,7 +44,7 @@ def resolve_model_run(analysis_root: Path, dataset: str | None, model_dir: Path 
     """Find the requested Model 2 run folder."""
     if model_dir:
         return Path(model_dir)
-    models_root = Path(analysis_root) / "model2" / "models"
+    models_root = get_model_paths(analysis_root, "model2").models_root
     run_name = dataset if dataset else "total"
     run_dir = latest_run_dir(models_root, run_name)
     if run_dir == models_root:
@@ -66,7 +66,7 @@ def main() -> None:
     parser.set_defaults(include_process=None)
     args = parser.parse_args()
 
-    dataset_root = args.dataset_root or args.analysis_root / "model2" / "datasets"
+    dataset_root = args.dataset_root or get_model_paths(args.analysis_root, "model2").datasets_root
     run_dir = resolve_model_run(args.analysis_root, args.dataset, args.model_dir)
     output_root = args.output_dir or run_dir / "visualizations"
 

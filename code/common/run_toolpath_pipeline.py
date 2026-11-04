@@ -68,13 +68,12 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
     code_root = work_root / "code"
     nc_root = paths.nc_root
     parsed_root = paths.parsed_nc_root
-    analysis_root = paths.analysis_root
     runtime_csv = paths.runtime_csv_root
-    preprocessing_root = analysis_root / "preprocessing"
-    analysis_base_root = work_root / "분석 데이터"
-    features_root = paths.model_root / "features"
-    datasets_root = paths.model_root / "datasets"
-    model2_datasets_root = analysis_base_root / "model2" / "datasets"
+    preprocessing_root = paths.preprocessing_root
+    analysis_base_root = paths.analysis_base_root
+    features_root = paths.model1.features_root
+    datasets_root = paths.model1.datasets_root
+    model2_datasets_root = paths.model2.datasets_root
 
     work_orders = sorted(
         path.name
@@ -83,7 +82,7 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
     )
     model1_training_inputs = [datasets_root / f"model1_training_{work_order}.csv" for work_order in work_orders]
     acceleration_inputs = [
-        analysis_base_root / work_order / "feature_engineering" / "acceleration_features.csv"
+        paths.feature_engineering_for(work_order) / "acceleration_features.csv"
         for work_order in work_orders
     ]
 
@@ -159,14 +158,14 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 "--telemetry",
                 str(runtime_csv / "machining_telemetry.csv"),
                 "--output-root",
-                str(analysis_root / "nc telemetry match"),
+                str(paths.telemetry_match_root),
                 "--target-mapping",
                 str(target_with_process),
                 "--nc-row-source",
                 "raw",
             ],
             [parsed_root, runtime_csv / "machining_telemetry.csv", target_with_process],
-            [analysis_root / "nc telemetry match" / "_관리" / "telemetry_match_statistics.csv"],
+            [paths.telemetry_match_root / "_관리" / "telemetry_match_statistics.csv"],
         ),
         Stage(
             "NC 프로그램 Feature 생성",
@@ -191,10 +190,10 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 "--dataset",
                 dataset,
                 "--output",
-                str(analysis_root / "feature_engineering" / "acceleration_features.csv"),
+                str(paths.feature_engineering_root / "acceleration_features.csv"),
             ],
             [paths.data_root / "가감속 계산 data"],
-            [analysis_root / "feature_engineering" / "acceleration_features.csv"],
+            [paths.feature_engineering_root / "acceleration_features.csv"],
         ),
         Stage(
             "Model 1 학습 데이터 생성",
@@ -225,10 +224,10 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 "--dataset",
                 dataset,
                 "--output-dir",
-                str(analysis_root / "통계"),
+                str(paths.statistics_root),
             ],
             [parsed_root, target_with_process, features, training],
-            [analysis_root / "통계" / "전처리_요약통계.csv", analysis_root / "통계" / "공정별_요약통계.csv"],
+            [paths.statistics_root / "전처리_요약통계.csv", paths.statistics_root / "공정별_요약통계.csv"],
         ),
         Stage(
             "Model 1 입력 데이터셋 학습",
@@ -242,7 +241,7 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 "run_minutes_total",
             ],
             [training],
-            [analysis_base_root / "model1" / "models" / f"{dataset}_N"],
+            [paths.model1.models_root / f"{dataset}_N"],
             phase="model",
         ),
         Stage(
@@ -254,8 +253,8 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 "--dataset",
                 str(training),
             ],
-            [training, analysis_base_root / "model1" / "models"],
-            [analysis_base_root / "model1" / "models"],
+            [training, paths.model1.models_root],
+            [paths.model1.models_root],
             phase="model",
         ),
         Stage(
@@ -272,7 +271,7 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 cv_mode,
             ],
             model1_training_inputs,
-            [analysis_base_root / "model1" / "models" / "total_N"],
+            [paths.model1.models_root / "total_N"],
             phase="model",
         ),
         Stage(
@@ -284,8 +283,8 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 "--analysis-root",
                 str(analysis_base_root),
             ],
-            [*model1_training_inputs, analysis_base_root / "model1" / "models"],
-            [analysis_base_root / "model1" / "models"],
+            [*model1_training_inputs, paths.model1.models_root],
+            [paths.model1.models_root],
             phase="model",
         ),
         Stage(
@@ -301,7 +300,7 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 "--dataset",
                 dataset,
             ],
-            [training, analysis_root / "feature_engineering" / "acceleration_features.csv"],
+            [training, paths.feature_engineering_root / "acceleration_features.csv"],
             [
                 model2_datasets_root / "nc_only" / training.name,
                 model2_datasets_root / "nc_accel" / training.name,
@@ -327,7 +326,7 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 model2_datasets_root / "nc_only" / training.name,
                 model2_datasets_root / "nc_accel" / training.name,
             ],
-            [analysis_base_root / "model2" / "models" / f"{dataset}_N"],
+            [paths.model2.models_root / f"{dataset}_N"],
             phase="model",
         ),
         Stage(
@@ -346,9 +345,9 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
             [
                 model2_datasets_root / "nc_only" / training.name,
                 model2_datasets_root / "nc_accel" / training.name,
-                analysis_base_root / "model2" / "models",
+                paths.model2.models_root,
             ],
-            [analysis_base_root / "model2" / "models" / f"{dataset}_N" / "visualizations"],
+            [paths.model2.models_root / f"{dataset}_N" / "visualizations"],
             phase="model",
         ),
         Stage(
@@ -382,7 +381,7 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
                 cv_mode,
             ],
             [model2_datasets_root / "nc_only", model2_datasets_root / "nc_accel"],
-            [analysis_base_root / "model2" / "models" / "total_N"],
+            [paths.model2.models_root / "total_N"],
             phase="model",
         ),
         Stage(
@@ -399,9 +398,9 @@ def build_stages(paths: DatasetPaths, cv_mode: str = "kfold") -> list[Stage]:
             [
                 model2_datasets_root / "nc_only",
                 model2_datasets_root / "nc_accel",
-                analysis_base_root / "model2" / "models",
+                paths.model2.models_root,
             ],
-            [analysis_base_root / "model2" / "models" / "total_N" / "visualizations"],
+            [paths.model2.models_root / "total_N" / "visualizations"],
             phase="model",
         ),
     ]
@@ -535,7 +534,7 @@ def main() -> int:
     print(f"작업번호: {args.dataset}")
     print(f"작업 루트: {paths.work_root}")
     print(f"원본 데이터: {paths.data_root}")
-    print(f"분석 데이터: {paths.analysis_root}")
+    print(f"분석 경로: {paths.analysis_root}")
     print(f"가공 Runtime: {paths.runtime_root}")
     print(f"실행 범위: {mode}")
     if mode in {"model", "all"}:

@@ -1,7 +1,7 @@
 """Summarize NC parsing, runtime matching, and training eligibility by work order.
 
 Run: python code/04_features/build_preprocessing_statistics.py --dataset 26M2270D_F03
-Outputs: 분석 데이터/<작업번호>/통계/전처리_요약통계.csv, 공정별_요약통계.csv
+Outputs: analysis/<작업번호>/통계/전처리_요약통계.csv, 공정별_요약통계.csv
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import DATASET_NAME, WORK_ROOT  # noqa: E402
+from common.paths import DATASET_NAME, get_dataset_paths  # noqa: E402
 
 
 def read_rows(path: Path, required: set[str]) -> list[dict[str, str]]:
@@ -86,9 +86,8 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     """Reconcile source programs, mapped targets, and training rows for one work order."""
     if not dataset or dataset in {".", ".."} or Path(dataset).name != dataset:
         raise ValueError(f"작업번호에는 폴더 이름만 입력하세요: {dataset!r}")
-    data_root = WORK_ROOT / "data" / dataset
-    analysis_root = WORK_ROOT / "분석 데이터" / dataset
-    nc_root = data_root / "nc data"
+    paths = get_dataset_paths(dataset)
+    nc_root = paths.nc_root
     if not nc_root.is_dir():
         raise FileNotFoundError(f"NC 원본 폴더가 없습니다: {nc_root}")
 
@@ -100,14 +99,13 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     if len(nc_ids) != len(nc_files):
         raise ValueError("NC 상대경로가 중복되어 program_id가 중복됩니다")
 
-    prepared = analysis_root / "preprocessing"
-    model = analysis_root.parent / "model1"
-    parse_path = analysis_root / "nc data" / "_관리" / "nc_parsing_statistics.csv"
+    prepared = paths.preprocessing_root
+    parse_path = paths.parsed_nc_root / "_관리" / "nc_parsing_statistics.csv"
     raw_target_path = prepared / "program_machining_time.csv"
     mapped_path = prepared / "program_machining_time_with_process.csv"
     issues_path = prepared / "program_mapping_issues.csv"
-    features_path = model / "features" / f"program_features_{dataset}.csv"
-    training_path = model / "datasets" / f"model1_training_{dataset}.csv"
+    features_path = paths.model1.features_root / f"program_features_{dataset}.csv"
+    training_path = paths.model1.datasets_root / f"model1_training_{dataset}.csv"
 
     parsed = read_rows(parse_path, {"relative_path", "status"})
     raw_targets = read_rows(raw_target_path, {"program_name", "program_file", "execution_count", "clean_execution_count", "interrupted_execution_count", "run_seconds_total"})
@@ -248,7 +246,7 @@ def build_statistics(dataset: str, output_dir: Path | None = None) -> tuple[Path
     if sum(row["원본 NC 파일(개)"] for row in process_rows) != len(nc_files) or sum(row["학습에 사용한 프로그램(개)"] for row in process_rows) != len(training):
         raise ValueError("공정별 집계가 전체 통계와 다릅니다")
 
-    destination = output_dir or analysis_root / "통계"
+    destination = output_dir or paths.statistics_root
     overview_path = destination / "전처리_요약통계.csv"
     process_path = destination / "공정별_요약통계.csv"
     write_rows(overview_path, [summary])
@@ -260,7 +258,7 @@ def main() -> None:
     """Read command-line options and write two statistics CSVs for one work order."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", default=DATASET_NAME, help="작업번호. 기본값은 common/paths.py의 DATASET_NAME")
-    parser.add_argument("--output-dir", type=Path, help="결과 폴더. 기본값은 분석 데이터/<작업번호>/통계")
+    parser.add_argument("--output-dir", type=Path, help="결과 폴더. 기본값은 analysis/<작업번호>/통계")
     args = parser.parse_args()
     for path in build_statistics(args.dataset, args.output_dir):
         print(path)

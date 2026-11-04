@@ -15,13 +15,13 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.execution_runs import merge_execution_rows  # noqa: E402
-from common.paths import ANALYSIS_ROOT, NC_ROOT, RUNTIME_CSV_ROOT  # noqa: E402
+from common.paths import NC_ROOT, PREPROCESSING_ROOT, RUNTIME_CSV_ROOT  # noqa: E402
 
 
 SOURCE_NC_ROOT = NC_ROOT
-DEFAULT_INPUT = ANALYSIS_ROOT / "preprocessing" / "program_machining_time.csv"
-DEFAULT_OUTPUT = ANALYSIS_ROOT / "preprocessing" / "program_machining_time_with_process.csv"
-DEFAULT_ISSUES_OUTPUT = ANALYSIS_ROOT / "preprocessing" / "program_mapping_issues.csv"
+DEFAULT_INPUT = PREPROCESSING_ROOT / "program_machining_time.csv"
+DEFAULT_OUTPUT = PREPROCESSING_ROOT / "program_machining_time_with_process.csv"
+DEFAULT_ISSUES_OUTPUT = PREPROCESSING_ROOT / "program_mapping_issues.csv"
 DEFAULT_EXECUTIONS_SOURCE = RUNTIME_CSV_ROOT / "runtime_program_executions.csv"
 
 # 중복 파일명에서 앞뒤 유일 매칭 공정을 사용할지 여부입니다.

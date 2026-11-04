@@ -4,8 +4,8 @@ Run:
     python "C:\Users\admin\Desktop\toolpath\code\07_model2\train_model2.py"
 
 Output:
-    단일 데이터셋: 분석 데이터/model2/models/<작업번호>_N/
-    전체 데이터셋: 분석 데이터/model2/models/total_N/
+    단일 데이터셋: analysis/model2/models/<작업번호>_N/
+    전체 데이터셋: analysis/model2/models/total_N/
       nc_only/with_process/
       nc_only/without_process/
       nc_acceleration/with_process/
@@ -27,7 +27,7 @@ for root in (CODE_ROOT, MODEL1_CODE_ROOT):
         sys.path.insert(0, str(root))
 
 from common.model_runs import create_run_dir  # noqa: E402
-from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
+from common.paths import ANALYSIS_BASE_ROOT, get_model_paths  # noqa: E402
 from train_model1 import resolve_target_column, train_model  # noqa: E402
 
 
@@ -151,9 +151,10 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
-    dataset_root = args.dataset_root or args.analysis_root / "model2" / "datasets"
+    model_paths = get_model_paths(args.analysis_root, "model2")
+    dataset_root = args.dataset_root or model_paths.datasets_root
     run_name = args.dataset if args.dataset else "total"
-    output_root = args.output_root or create_run_dir(args.analysis_root / "model2" / "models", run_name)
+    output_root = args.output_root or create_run_dir(model_paths.models_root, run_name)
     nc_only_paths = discover_datasets(dataset_root, "nc_only", args.dataset)
     nc_accel_paths = discover_datasets(dataset_root, "nc_accel", args.dataset)
     assert_paired_datasets(nc_only_paths, nc_accel_paths)

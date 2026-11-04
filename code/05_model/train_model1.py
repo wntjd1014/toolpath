@@ -9,11 +9,11 @@
 
 2) 전체 작업번호 폴더를 합쳐 이 파일로 모델을 학습한다.
 
-   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --analysis-root "C:\\Users\\admin\\Desktop\\toolpath\\분석 데이터"
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --analysis-root "C:\\Users\\admin\\Desktop\\toolpath\\analysis"
 
 특정 작업번호 하나만 학습하려면:
 
-   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --dataset "C:\\Users\\admin\\Desktop\\toolpath\\분석 데이터\\model1\\datasets\\model1_training_26M2270D_F03.csv"
+   python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\train_model1.py" --dataset "C:\\Users\\admin\\Desktop\\toolpath\\analysis\\model1\\datasets\\model1_training_26M2270D_F03.csv"
 
 기본 모델
 ---------
@@ -55,7 +55,7 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.model_runs import create_run_dir  # noqa: E402
-from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
+from common.paths import ANALYSIS_BASE_ROOT, get_model_paths  # noqa: E402
 
 
 DEFAULT_ANALYSIS_ROOT = ANALYSIS_BASE_ROOT
@@ -115,10 +115,10 @@ def resolve_target_column(dataset_paths, requested="run_minutes_total"):
 
 def discover_training_datasets(analysis_root):
     """Find work-order training CSVs in the shared Model 1 dataset folder."""
-    root = Path(analysis_root)
+    datasets_root = get_model_paths(analysis_root, "model1").datasets_root
     return sorted(
         path
-        for path in (root / "model1" / "datasets").glob("model1_training_*.csv")
+        for path in datasets_root.glob("model1_training_*.csv")
         if path.is_file()
     )
 
@@ -691,7 +691,7 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--analysis-root", type=Path, default=DEFAULT_ANALYSIS_ROOT, help="작업번호 폴더들이 있는 분석 데이터 루트")
+    parser.add_argument("--analysis-root", type=Path, default=DEFAULT_ANALYSIS_ROOT, help="작업번호 폴더들이 있는 analysis 루트")
     parser.add_argument("--dataset", type=Path, default=None, help="단일 model1_training_<작업번호>.csv 경로. 지정하면 analysis-root 탐색을 사용하지 않음")
     parser.add_argument("--output-dir", type=Path, default=None, help="모델 결과 저장 폴더")
     parser.add_argument("--target-column", default="run_minutes_total", help="Target 열. 기본값: run_minutes_total")
@@ -715,7 +715,10 @@ def main():
             )
     target_column = resolve_target_column(dataset_paths, args.target_column)
     run_name = work_order_from_dataset_path(args.dataset) if args.dataset else "total"
-    output_dir = args.output_dir or create_run_dir(args.analysis_root / "model1" / "models", run_name)
+    output_dir = args.output_dir or create_run_dir(
+        get_model_paths(args.analysis_root, "model1").models_root,
+        run_name,
+    )
     metric_sources = []
     for include_process, process_mode in ((True, "with_process"), (False, "without_process")):
         variant_dir = output_dir / process_mode

@@ -17,7 +17,7 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
+from common.paths import ANALYSIS_BASE_ROOT, get_feature_engineering_root, get_model_paths  # noqa: E402
 
 
 ACCEL_FEATURES = [
@@ -116,7 +116,7 @@ def build_work_order_dataset(model1_path: Path, acceleration_path: Path, nc_only
 
 def build_all_datasets(analysis_root: Path, output_root: Path, dataset: str | None = None) -> None:
     """Build paired Model 1 and Model 2 datasets for one or every work order."""
-    dataset_root = analysis_root / "model1" / "datasets"
+    dataset_root = get_model_paths(analysis_root, "model1").datasets_root
     model1_paths = (
         [dataset_root / f"model1_training_{dataset}.csv"]
         if dataset
@@ -130,7 +130,7 @@ def build_all_datasets(analysis_root: Path, output_root: Path, dataset: str | No
     total_matched = 0
     for model1_path in model1_paths:
         work_order = model1_path.stem.removeprefix("model1_training_")
-        acceleration_path = analysis_root / work_order / "feature_engineering" / "acceleration_features.csv"
+        acceleration_path = get_feature_engineering_root(analysis_root, work_order) / "acceleration_features.csv"
         output_name = f"model1_training_{work_order}.csv"
         input_count, matched_count = build_work_order_dataset(
             model1_path,
@@ -154,7 +154,7 @@ def main() -> None:
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--dataset", help="단일 작업번호. 생략하면 전체 작업번호")
     args = parser.parse_args()
-    output_root = args.output_root or args.analysis_root / "model2" / "datasets"
+    output_root = args.output_root or get_model_paths(args.analysis_root, "model2").datasets_root
     build_all_datasets(args.analysis_root, output_root, args.dataset)
 
 

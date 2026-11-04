@@ -156,7 +156,7 @@ def main() -> None:
 
     paths = get_dataset_paths(args.dataset)
     input_path = args.input or find_compact_results(paths.data_root)
-    output_path = args.output or paths.analysis_root / "feature_engineering" / "acceleration_features.csv"
+    output_path = args.output or paths.feature_engineering_root / "acceleration_features.csv"
     build_acceleration_features(input_path, output_path, args.dataset)
 
 

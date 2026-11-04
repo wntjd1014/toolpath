@@ -15,14 +15,14 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.execution_runs import merge_execution_rows  # noqa: E402
-from common.paths import ANALYSIS_ROOT, RUNTIME_CSV_ROOT  # noqa: E402
+from common.paths import PREPROCESSING_ROOT, RUNTIME_CSV_ROOT  # noqa: E402
 
 
 DEFAULT_SOURCE = RUNTIME_CSV_ROOT / "runtime_program_executions.csv"
-DEFAULT_OUTPUT = ANALYSIS_ROOT / "preprocessing" / "program_machining_time.csv"
+DEFAULT_OUTPUT = PREPROCESSING_ROOT / "program_machining_time.csv"
 DEFAULT_STATE_SOURCE = RUNTIME_CSV_ROOT / "runtime_program_state.csv"
 DEFAULT_VALIDATION_OUTPUT = (
-    ANALYSIS_ROOT / "preprocessing" / "program_machining_time_state_mismatches.csv"
+    PREPROCESSING_ROOT / "program_machining_time_state_mismatches.csv"
 )
 KST = timezone(timedelta(hours=9))
 

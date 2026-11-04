@@ -5,7 +5,7 @@
     python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\visualize_model1.py"
 
     특정 작업번호 모델:
-    python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\visualize_model1.py" --dataset "C:\\Users\\admin\\Desktop\\toolpath\\분석 데이터\\model1\\datasets\\model1_training_26M2270D_F03.csv"
+    python "C:\\Users\\admin\\Desktop\\toolpath\\code\\05_model\\visualize_model1.py" --dataset "C:\\Users\\admin\\Desktop\\toolpath\\analysis\\model1\\datasets\\model1_training_26M2270D_F03.csv"
 
 생성 결과:
     단일 데이터셋: model1/models/<작업번호>_N/
@@ -32,7 +32,7 @@ sys.path.insert(0, str(CODE_ROOT))
 sys.path.insert(0, str(MODEL_CODE_ROOT))
 
 from common.model_runs import latest_run_dir  # noqa: E402
-from common.paths import ANALYSIS_BASE_ROOT  # noqa: E402
+from common.paths import ANALYSIS_BASE_ROOT, get_model_paths  # noqa: E402
 from train_model1 import (  # noqa: E402
     build_feature_matrix,
     discover_training_datasets,
@@ -88,7 +88,7 @@ def resolve_model_files(model_dir):
 
 def resolve_inputs(args):
     """Resolve one-work-order or combined dataset and model paths."""
-    models_root = Path(args.analysis_root) / "model1" / "models"
+    models_root = get_model_paths(args.analysis_root, "model1").models_root
     run_name = work_order_from_dataset_path(args.dataset) if args.dataset else "total"
     default_model_dir = latest_run_dir(models_root, run_name)
     if args.dataset:
@@ -384,7 +384,7 @@ def visualize_variant(dataset_paths, model_dir, output_dir, args):
 def main():
     """Create diagnostics for both process-mode model variants."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT, help="작업번호별 학습 데이터가 있는 분석 데이터 루트")
+    parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT, help="작업번호별 학습 데이터가 있는 analysis 루트")
     parser.add_argument("--dataset", type=Path, default=None, help="특정 model1_training_<작업번호>.csv만 시각화")
     parser.add_argument("--model-dir", type=Path, default=None, help="학습 결과 폴더 또는 한 개 Variant 폴더")
     parser.add_argument("--output-dir", type=Path, default=None, help="시각화 결과 폴더")

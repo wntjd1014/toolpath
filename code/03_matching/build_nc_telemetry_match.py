@@ -13,13 +13,13 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import ANALYSIS_ROOT, PARSED_NC_ROOT, RUNTIME_CSV_ROOT  # noqa: E402
+from common.paths import PARSED_NC_ROOT, PREPROCESSING_ROOT, RUNTIME_CSV_ROOT, TELEMETRY_MATCH_ROOT  # noqa: E402
 
 
 DEFAULT_NC_ROOT = PARSED_NC_ROOT
 DEFAULT_TELEMETRY = RUNTIME_CSV_ROOT / "machining_telemetry.csv"
-DEFAULT_OUTPUT_ROOT = ANALYSIS_ROOT / "nc telemetry match"
-DEFAULT_TARGET_MAPPING = ANALYSIS_ROOT / "preprocessing" / "program_machining_time_with_process.csv"
+DEFAULT_OUTPUT_ROOT = TELEMETRY_MATCH_ROOT
+DEFAULT_TARGET_MAPPING = PREPROCESSING_ROOT / "program_machining_time_with_process.csv"
 TOKEN_RE = re.compile(r"(?<![A-Z])([A-Z]+)([-+]?(?:\d+(?:\.\d*)?|\.\d+))", re.I)
 NC_LABEL_RE = re.compile(r"^\s*(\d+)\s+")
 F_MAX_RE = re.compile(r"\bF\s*MAX\b", re.I)

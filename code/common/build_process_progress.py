@@ -5,8 +5,8 @@
         --dataset 26M2270D_F03
 
 출력:
-    분석 데이터/공정 진행 현황/process_progress_by_job.csv
-    분석 데이터/공정 진행 현황/<작업번호>/process_progress_by_job.csv
+    analysis/공정 진행 현황/process_progress_by_job.csv
+    analysis/공정 진행 현황/<작업번호>/process_progress_by_job.csv
 
 작업번호마다 한 행을 만들고, 각 프로세스 컬럼에 상태를 기록한다.
 """
@@ -26,6 +26,7 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
+from common.model_runs import latest_run_dir  # noqa: E402
 from common.paths import DatasetPaths, get_dataset_paths  # noqa: E402
 
 
@@ -277,7 +278,7 @@ def build_target_record(paths: DatasetPaths, program: dict[str, str], rows: list
     """Check whether a program-level machining-time target exists."""
     record = base_record(program, "프로그램별 가공시간 산출")
     source = paths.runtime_csv_root / "runtime_program_executions.csv"
-    target_path = paths.analysis_root / "preprocessing" / "program_machining_time.csv"
+    target_path = paths.preprocessing_root / "program_machining_time.csv"
     set_paths(record, paths.work_root, source if source.is_file() else None, target_path if target_path.is_file() else None)
     candidates = target_candidates(rows, program["program_file"])
     record["evidence_rows"] = len(candidates)
@@ -340,7 +341,7 @@ def build_target_match_record(paths: DatasetPaths, program: dict[str, str], rows
     """Check NC-to-machining-time matching for one program."""
     record = base_record(program, "NC와 가공시간 매칭")
     source = paths.nc_root / program["process_folder"] / program["program_file"]
-    path = paths.analysis_root / "preprocessing" / "program_machining_time_with_process.csv"
+    path = paths.preprocessing_root / "program_machining_time_with_process.csv"
     set_paths(record, paths.work_root, source if source.is_file() else None, path if path.is_file() else None)
     candidates = mapping_candidates(rows, program)
     record["evidence_rows"] = len(candidates)
@@ -379,7 +380,7 @@ def read_telemetry_metrics(path: Path | None) -> dict[str, str]:
 def build_telemetry_record(paths: DatasetPaths, program: dict[str, str]) -> dict[str, object]:
     """Check NC-to-Telemetry output and matching statistics for one program."""
     record = base_record(program, "NC와 Telemetry 매칭")
-    telemetry_root = paths.analysis_root / "nc telemetry match"
+    telemetry_root = paths.telemetry_match_root
     output_dir = find_program_dir(telemetry_root, program["process_folder"], program["program_file"])
     source = paths.runtime_csv_root / "machining_telemetry.csv"
     set_paths(record, paths.work_root, source if source.is_file() else None, output_dir)
@@ -430,7 +431,7 @@ def build_telemetry_record(paths: DatasetPaths, program: dict[str, str]) -> dict
 def build_feature_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
     """Check one program's NC feature row."""
     record = base_record(program, "NC 프로그램 Feature 생성")
-    path = paths.model_root / "features" / f"program_features_{paths.dataset_name}.csv"
+    path = paths.model1.features_root / f"program_features_{paths.dataset_name}.csv"
     source = paths.parsed_nc_root / program["process_folder"] / Path(program["program_file"]).stem
     set_paths(record, paths.work_root, source if source.is_dir() else None, path if path.is_file() else None)
     candidates = feature_candidates(rows, program)
@@ -457,7 +458,7 @@ def build_acceleration_record(paths: DatasetPaths, program: dict[str, str]) -> d
     """Check acceleration source presence and whether derived output exists."""
     record = base_record(program, "가감속 Feature 생성")
     source_root = paths.data_root / "가감속 계산 data"
-    output_path = paths.analysis_root / "feature_engineering" / "acceleration_features.csv"
+    output_path = paths.feature_engineering_root / "acceleration_features.csv"
     source_matches = [
         path
         for path in source_root.rglob("*")
@@ -485,9 +486,9 @@ def build_acceleration_record(paths: DatasetPaths, program: dict[str, str]) -> d
 def build_training_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
     """Check whether a program is included in Model 1 training data."""
     record = base_record(program, "Model 1 학습 데이터 연결")
-    feature_path = paths.model_root / "features" / f"program_features_{paths.dataset_name}.csv"
-    target_path = paths.analysis_root / "preprocessing" / "program_machining_time_with_process.csv"
-    path = paths.model_root / "datasets" / f"model1_training_{paths.dataset_name}.csv"
+    feature_path = paths.model1.features_root / f"program_features_{paths.dataset_name}.csv"
+    target_path = paths.preprocessing_root / "program_machining_time_with_process.csv"
+    path = paths.model1.datasets_root / f"model1_training_{paths.dataset_name}.csv"
     candidates = feature_candidates(rows, program)
     source_paths = [feature_path, target_path]
     existing_sources = [display_path(item, paths.work_root) for item in source_paths if item.is_file()]
@@ -517,8 +518,8 @@ def build_training_record(paths: DatasetPaths, program: dict[str, str], rows: li
 def build_model_record(paths: DatasetPaths, program: dict[str, str], training_rows: list[dict[str, str]]) -> dict[str, object]:
     """Check global Model 1 artifacts and this program's training inclusion."""
     record = base_record(program, "Model 1 학습")
-    model_root = paths.model_root / "models" / paths.dataset_name
-    artifacts = sorted(model_root.glob("model1_*")) if model_root.is_dir() else []
+    model_root = latest_run_dir(paths.model1.models_root, paths.dataset_name)
+    artifacts = sorted(path for path in model_root.rglob("*") if path.is_file()) if model_root != paths.model1.models_root else []
     training_included = bool(feature_candidates(training_rows, program))
     output = artifacts[0] if artifacts else None
     set_paths(record, paths.work_root, model_root if model_root.is_dir() else None, output)
@@ -537,11 +538,11 @@ def build_model_record(paths: DatasetPaths, program: dict[str, str], training_ro
 def build_detail_rows(paths: DatasetPaths) -> list[dict[str, object]]:
     """Build all process-status rows for every source NC program."""
     programs = build_program_inventory(paths)
-    target_path = paths.analysis_root / "preprocessing" / "program_machining_time.csv"
-    target_with_process_path = paths.analysis_root / "preprocessing" / "program_machining_time_with_process.csv"
+    target_path = paths.preprocessing_root / "program_machining_time.csv"
+    target_with_process_path = paths.preprocessing_root / "program_machining_time_with_process.csv"
     summary_path = find_file(paths.parsed_nc_root, "nc_tool_db_match.csv")
-    features_path = paths.model_root / "features" / f"program_features_{paths.dataset_name}.csv"
-    training_path = paths.model_root / "datasets" / f"model1_training_{paths.dataset_name}.csv"
+    features_path = paths.model1.features_root / f"program_features_{paths.dataset_name}.csv"
+    training_path = paths.model1.datasets_root / f"model1_training_{paths.dataset_name}.csv"
     target_rows = read_target_rows(target_path)
     target_with_process_rows = read_target_rows(target_with_process_path)
     summary_rows = read_csv(summary_path)[1] if summary_path else []
@@ -681,11 +682,12 @@ def main() -> int:
         print(f"작업번호 폴더를 찾지 못했습니다: {work_root / 'data'}")
         return 1
 
-    progress_root = args.output_dir or work_root / "분석 데이터" / "공정 진행 현황"
+    progress_root = args.output_dir
     job_rows = []
     for dataset_name in dataset_names:
         runtime_root = args.runtime_root if len(dataset_names) == 1 else None
         paths = get_dataset_paths(dataset_name, work_root, runtime_root)
+        progress_root = progress_root or paths.progress_root
         if not paths.nc_root.is_dir():
             print(f"건너뜀: NC 원본 폴더가 없습니다: {paths.nc_root}")
             continue

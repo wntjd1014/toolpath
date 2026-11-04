@@ -10,9 +10,17 @@ they do not cover every executed NC command. Requires pandas.
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import pandas as pd
+
+
+CODE_ROOT = Path(__file__).resolve().parents[1]
+if str(CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(CODE_ROOT))
+
+from common.paths import DatasetPaths, get_dataset_paths  # noqa: E402
 
 
 SOURCE_COLUMNS = [
@@ -97,9 +105,9 @@ def summarize_program(program: str, data: pd.DataFrame, total_nc_lines: int) -> 
     return by_move, by_target
 
 
-def run(root: Path, dataset: str, programs: list[str], output: Path) -> tuple[Path, Path]:
+def run(paths: DatasetPaths, programs: list[str], output: Path) -> tuple[Path, Path]:
     """Analyze each selected program and save two compact diagnostics CSVs."""
-    match_root = root / "분석 데이터" / dataset / "nc telemetry match"
+    match_root = paths.telemetry_match_root
     by_move = []
     by_target = []
     for program in programs:
@@ -125,8 +133,9 @@ def main() -> None:
     parser.add_argument("--programs", nargs="+", default=["SS44", "SS46", "SS49"])
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    output = args.output or args.work_root / "분석 데이터" / args.dataset_name / "feature_engineering"
-    move_path, target_path = run(args.work_root, args.dataset_name, args.programs, output)
+    paths = get_dataset_paths(args.dataset_name, args.work_root)
+    output = args.output or paths.feature_engineering_root
+    move_path, target_path = run(paths, args.programs, output)
     print(f"by_move={move_path}\nby_target={target_path}")
 
 

@@ -19,6 +19,7 @@ import argparse
 import csv
 import math
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,12 @@ from pathlib import Path
 DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M2270D_F03")
 SCRIPT_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORK_ROOT = SCRIPT_PROJECT_ROOT if (SCRIPT_PROJECT_ROOT / "data").is_dir() else Path.cwd()
+
+CODE_ROOT = Path(__file__).resolve().parents[1]
+if str(CODE_ROOT) not in sys.path:
+    sys.path.insert(0, str(CODE_ROOT))
+
+from common.paths import get_dataset_paths  # noqa: E402
 
 
 TELEMETRY_FIELDS = {
@@ -274,7 +281,7 @@ def main() -> None:
     """Resolve one dataset's source paths and produce a program summary CSV."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset-name", default=DATASET_NAME)
-    parser.add_argument("--work-root", type=Path, default=DEFAULT_WORK_ROOT, help="data 및 분석 데이터 폴더가 있는 작업 루트")
+    parser.add_argument("--work-root", type=Path, default=DEFAULT_WORK_ROOT, help="data 및 analysis 폴더가 있는 작업 루트")
     parser.add_argument("--telemetry", type=Path, help="machining_telemetry.csv 경로")
     parser.add_argument("--executions", type=Path, help="runtime_program_executions.csv 경로")
     parser.add_argument("--output", type=Path, help="집계 결과 CSV 경로")
@@ -282,7 +289,8 @@ def main() -> None:
     runtime_csv = runtime_csv_root(args.work_root, args.dataset_name) if not (args.telemetry and args.executions) else None
     telemetry = args.telemetry or runtime_csv / "machining_telemetry.csv"
     executions = args.executions or runtime_csv / "runtime_program_executions.csv"
-    output = args.output or args.work_root / "분석 데이터" / args.dataset_name / "feature_engineering" / "telemetry_program_summary.csv"
+    paths = get_dataset_paths(args.dataset_name, args.work_root)
+    output = args.output or paths.feature_engineering_root / "telemetry_program_summary.csv"
     for path in (telemetry, executions):
         if not path.is_file():
             parser.error(f"Source CSV not found: {path}")

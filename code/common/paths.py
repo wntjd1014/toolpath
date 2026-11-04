@@ -9,19 +9,53 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WORK_ROOT = Path(os.environ.get("TOOLPATH_WORK_ROOT", str(PROJECT_ROOT)))
+ANALYSIS_DIR_NAME = os.environ.get("TOOLPATH_ANALYSIS_DIR", "analysis")
 DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M2270D_F03")
 # DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M3210D_F03")
 # DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M3710Z_F03")
 
 DATA_ROOT = WORK_ROOT / "data" / DATASET_NAME
 TEST_ROOT = WORK_ROOT / "분석 테스트 데이터" / DATASET_NAME
-ANALYSIS_BASE_ROOT = WORK_ROOT / "분석 데이터"
+ANALYSIS_BASE_ROOT = WORK_ROOT / ANALYSIS_DIR_NAME
 ANALYSIS_ROOT = ANALYSIS_BASE_ROOT / DATASET_NAME
-MODEL_ROOT = ANALYSIS_BASE_ROOT / "model1"
+PREPROCESSING_ROOT = ANALYSIS_ROOT / "preprocessing"
+TELEMETRY_MATCH_ROOT = ANALYSIS_ROOT / "nc telemetry match"
+FEATURE_ENGINEERING_ROOT = ANALYSIS_ROOT / "feature_engineering"
+STATISTICS_ROOT = ANALYSIS_ROOT / "통계"
 
 NC_ROOT = DATA_ROOT / "nc data"
 PARSED_NC_ROOT = ANALYSIS_ROOT / "nc data"
 MACHINING_ROOT = DATA_ROOT / "시계열 data" / "가공"
+
+
+@dataclass(frozen=True)
+class ModelPaths:
+    """Store one model family's shared Feature, dataset and run folders."""
+
+    root: Path
+    features_root: Path
+    datasets_root: Path
+    models_root: Path
+
+
+def get_model_paths(analysis_root: Path, model_name: str) -> ModelPaths:
+    """Build one model family's shared folders below the analysis root."""
+    root = Path(analysis_root) / model_name
+    return ModelPaths(
+        root=root,
+        features_root=root / "features",
+        datasets_root=root / "datasets",
+        models_root=root / "models",
+    )
+
+
+MODEL1_PATHS = get_model_paths(ANALYSIS_BASE_ROOT, "model1")
+MODEL2_PATHS = get_model_paths(ANALYSIS_BASE_ROOT, "model2")
+
+
+def get_feature_engineering_root(analysis_root: Path, dataset_name: str) -> Path:
+    """Return one work order's engineered-Feature folder below an analysis root."""
+    return Path(analysis_root) / dataset_name / "feature_engineering"
 
 
 @dataclass(frozen=True)
@@ -33,13 +67,60 @@ class DatasetPaths:
     data_root: Path
     test_root: Path
     analysis_root: Path
-    model_root: Path
     nc_root: Path
     parsed_nc_root: Path
     machining_root: Path
     runtime_root: Path
     runtime_csv_root: Path
     runtime_json_root: Path
+
+    @property
+    def analysis_base_root(self) -> Path:
+        """Return the shared analysis folder containing every work order."""
+        return self.analysis_root.parent
+
+    @property
+    def preprocessing_root(self) -> Path:
+        """Return this work order's preprocessing output folder."""
+        return self.analysis_root / "preprocessing"
+
+    @property
+    def telemetry_match_root(self) -> Path:
+        """Return this work order's NC/Telemetry match folder."""
+        return self.analysis_root / "nc telemetry match"
+
+    @property
+    def feature_engineering_root(self) -> Path:
+        """Return this work order's engineered-Feature folder."""
+        return self.analysis_root / "feature_engineering"
+
+    @property
+    def statistics_root(self) -> Path:
+        """Return this work order's statistics folder."""
+        return self.analysis_root / "통계"
+
+    @property
+    def progress_root(self) -> Path:
+        """Return the shared process-progress folder."""
+        return self.analysis_base_root / "공정 진행 현황"
+
+    @property
+    def model1(self) -> ModelPaths:
+        """Return shared Model 1 folders."""
+        return get_model_paths(self.analysis_base_root, "model1")
+
+    @property
+    def model2(self) -> ModelPaths:
+        """Return shared Model 2 folders."""
+        return get_model_paths(self.analysis_base_root, "model2")
+
+    def analysis_for(self, dataset_name: str) -> Path:
+        """Return another work order's analysis folder."""
+        return self.analysis_base_root / dataset_name
+
+    def feature_engineering_for(self, dataset_name: str) -> Path:
+        """Return another work order's engineered-Feature folder."""
+        return self.analysis_for(dataset_name) / "feature_engineering"
 
 
 def resolve_runtime_root_for(machining_root: Path, dataset_name: str, override: Path | None = None) -> Path:
@@ -73,7 +154,8 @@ def get_dataset_paths(dataset_name: str, work_root: Path | None = None, runtime_
     root = Path(work_root) if work_root else WORK_ROOT
     data_root = root / "data" / dataset_name
     test_root = root / "분석 테스트 데이터" / dataset_name
-    analysis_root = root / "분석 데이터" / dataset_name
+    analysis_base_root = root / ANALYSIS_DIR_NAME
+    analysis_root = analysis_base_root / dataset_name
     nc_root = data_root / "nc data"
     parsed_nc_root = analysis_root / "nc data"
     machining_root = data_root / "시계열 data" / "가공"
@@ -85,7 +167,6 @@ def get_dataset_paths(dataset_name: str, work_root: Path | None = None, runtime_
         data_root=data_root,
         test_root=test_root,
         analysis_root=analysis_root,
-        model_root=root / "분석 데이터" / "model1",
         nc_root=nc_root,
         parsed_nc_root=parsed_nc_root,
         machining_root=machining_root,

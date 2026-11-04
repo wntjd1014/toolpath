@@ -13,7 +13,7 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import DatasetPaths  # noqa: E402
+from common.paths import DatasetPaths, get_feature_engineering_root, get_model_paths  # noqa: E402
 
 
 def load_module(name: str, relative_path: str):
@@ -160,8 +160,9 @@ class CrossValidationTests(unittest.TestCase):
         """Find Model 1 runs below the analysis root passed by the caller."""
         with tempfile.TemporaryDirectory() as temp:
             analysis_root = Path(temp)
-            dataset = analysis_root / "model1" / "datasets" / "model1_training_JOB.csv"
-            run_dir = analysis_root / "model1" / "models" / "JOB_1"
+            model1_paths = get_model_paths(analysis_root, "model1")
+            dataset = model1_paths.datasets_root / "model1_training_JOB.csv"
+            run_dir = model1_paths.models_root / "JOB_1"
             run_dir.mkdir(parents=True)
             (run_dir / "process_mode_metrics.csv").write_text("model\n", encoding="utf-8")
             args = SimpleNamespace(
@@ -195,7 +196,7 @@ class CrossValidationTests(unittest.TestCase):
         """Resolve work-order runs and the two current Model 2 Feature folders."""
         with tempfile.TemporaryDirectory() as temp:
             analysis_root = Path(temp)
-            run_dir = analysis_root / "model2" / "models" / "JOB_1"
+            run_dir = get_model_paths(analysis_root, "model2").models_root / "JOB_1"
             run_dir.mkdir(parents=True)
             (run_dir / "feature_set_process_mode_metrics.csv").write_text("model\n", encoding="utf-8")
             resolved = MODEL2_VISUALIZER.resolve_model_run(analysis_root, "JOB", None)
@@ -356,7 +357,7 @@ class PipelinePathTests(unittest.TestCase):
     def make_paths(self, root: Path) -> DatasetPaths:
         """Create an isolated path object for pipeline contract tests."""
         data_root = root / "data" / "JOB"
-        analysis_root = root / "분석 데이터" / "JOB"
+        analysis_root = root / "analysis" / "JOB"
         runtime_root = data_root / "시계열 data" / "가공"
         return DatasetPaths(
             work_root=root,
@@ -364,7 +365,6 @@ class PipelinePathTests(unittest.TestCase):
             data_root=data_root,
             test_root=root / "분석 테스트 데이터" / "JOB",
             analysis_root=analysis_root,
-            model_root=root / "분석 데이터" / "model1",
             nc_root=data_root / "nc data",
             parsed_nc_root=analysis_root / "nc data",
             machining_root=runtime_root,
@@ -380,7 +380,7 @@ class PipelinePathTests(unittest.TestCase):
             paths.data_root.mkdir(parents=True)
             stages = PIPELINE.build_stages(paths, "group-kfold")
             acceleration = next(stage for stage in stages if stage.name == "가감속 Feature 생성")
-            expected = paths.analysis_root / "feature_engineering" / "acceleration_features.csv"
+            expected = paths.feature_engineering_root / "acceleration_features.csv"
             self.assertEqual(acceleration.outputs, [expected])
             telemetry = next(stage for stage in stages if stage.name == "NC와 Telemetry 매칭")
             self.assertIn("--target-mapping", telemetry.command)
@@ -396,23 +396,23 @@ class PipelinePathTests(unittest.TestCase):
             model2 = next(stage for stage in stages if stage.name == "Model 2 전체 학습 및 Model 1 비교")
             model2_visualization = next(stage for stage in stages if stage.name == "Model 2 전체 시각화")
             self.assertIn("--dataset", single_model1.command)
-            self.assertIn(str(paths.model_root / "datasets" / "model1_training_JOB.csv"), single_model1.command)
-            self.assertEqual(single_model1.outputs, [paths.model_root / "models" / "JOB_N"])
+            self.assertIn(str(paths.model1.datasets_root / "model1_training_JOB.csv"), single_model1.command)
+            self.assertEqual(single_model1.outputs, [paths.model1.models_root / "JOB_N"])
             self.assertIn("--dataset", single_visualization.command)
-            self.assertIn(str(paths.model_root / "datasets" / "model1_training_JOB.csv"), single_visualization.command)
+            self.assertIn(str(paths.model1.datasets_root / "model1_training_JOB.csv"), single_visualization.command)
             self.assertIn("run_minutes_total", model1.command)
-            self.assertEqual(model1.outputs, [paths.model_root / "models" / "total_N"])
+            self.assertEqual(model1.outputs, [paths.model1.models_root / "total_N"])
             self.assertEqual(model1.command[-2:], ["--cv-mode", "group-kfold"])
             self.assertIn("--dataset", single_model2_data.command)
             self.assertIn("JOB", single_model2_data.command)
             self.assertIn("--dataset", single_model2.command)
             self.assertIn("JOB", single_model2.command)
-            self.assertEqual(single_model2.outputs, [paths.work_root / "분석 데이터" / "model2" / "models" / "JOB_N"])
+            self.assertEqual(single_model2.outputs, [paths.model2.models_root / "JOB_N"])
             self.assertIn("--dataset", single_model2_visualization.command)
             self.assertNotIn("group-kfold", single_model1.command)
             self.assertNotIn("group-kfold", single_model2.command)
             self.assertEqual(model2.command[-2:], ["--cv-mode", "group-kfold"])
-            self.assertEqual(model2.outputs, [paths.work_root / "분석 데이터" / "model2" / "models" / "total_N"])
+            self.assertEqual(model2.outputs, [paths.model2.models_root / "total_N"])
             self.assertNotIn("--dataset", model2_visualization.command)
             self.assertIn("run_minutes_total", model2.command)
             self.assertLess(stages.index(single_model1), stages.index(single_visualization))
@@ -430,11 +430,22 @@ class PipelinePathTests(unittest.TestCase):
             self.assertEqual(record["status"], "완료")
             self.assertEqual(record["output_exists"], "Y")
 
+            model_run = paths.model1.models_root / "JOB_1" / "with_process" / "models"
+            model_run.mkdir(parents=True)
+            (model_run / "ridge.pkl").write_bytes(b"model")
+            model_record = PROGRESS.build_model_record(
+                paths,
+                {"program_id": "P/A.H", "process_folder": "P", "program_file": "A.H"},
+                [{"program_id": "P/A.H"}],
+            )
+            self.assertEqual(model_record["status"], "완료")
+            self.assertIn("JOB_1", model_record["output_path"])
+
     def test_model2_single_dataset_build_and_discovery(self):
         """Build and discover only the selected Model 2 work order."""
         with tempfile.TemporaryDirectory() as temp:
-            analysis = Path(temp) / "분석 데이터"
-            model1_root = analysis / "model1" / "datasets"
+            analysis = Path(temp) / "analysis"
+            model1_root = get_model_paths(analysis, "model1").datasets_root
             fields = ["program_id", "run_minutes_total"]
             write_csv(model1_root / "model1_training_JOB.csv", fields, [{"program_id": "P/A.H", "run_minutes_total": 1}])
             write_csv(model1_root / "model1_training_OTHER.csv", fields, [{"program_id": "P/B.H", "run_minutes_total": 2}])
@@ -442,11 +453,11 @@ class PipelinePathTests(unittest.TestCase):
             acceleration_row = {"program_id": "P/A.H", "accel_status": "success"}
             acceleration_row.update({field: 0.1 for field in MODEL2_DATASET.ACCEL_FEATURES})
             write_csv(
-                analysis / "JOB" / "feature_engineering" / "acceleration_features.csv",
+                get_feature_engineering_root(analysis, "JOB") / "acceleration_features.csv",
                 acceleration_fields,
                 [acceleration_row],
             )
-            output = analysis / "model2" / "datasets"
+            output = get_model_paths(analysis, "model2").datasets_root
             MODEL2_DATASET.build_all_datasets(analysis, output, "JOB")
             selected = MODEL2.discover_datasets(output, "nc_only", "JOB")
             self.assertEqual([path.name for path in selected], ["model1_training_JOB.csv"])

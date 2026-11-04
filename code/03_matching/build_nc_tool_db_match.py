@@ -14,11 +14,11 @@ CODE_ROOT = Path(__file__).resolve().parents[1]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import ANALYSIS_ROOT, NC_ROOT  # noqa: E402
+from common.paths import NC_ROOT, PARSED_NC_ROOT  # noqa: E402
 
 
 DEFAULT_SOURCE_ROOT = NC_ROOT
-DEFAULT_OUTPUT = ANALYSIS_ROOT / "nc data" / "_관리" / "nc_tool_db_match.csv"
+DEFAULT_OUTPUT = PARSED_NC_ROOT / "_관리" / "nc_tool_db_match.csv"
 
 HEADERS = [
     "process",
