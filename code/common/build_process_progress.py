@@ -31,13 +31,11 @@ from common.paths import DatasetPaths, get_dataset_paths  # noqa: E402
 
 
 PROCESSES = [
+    "프로그램 실행 회차 검출",
+    "회차 기준 Target 생성",
     "NC 파일 파싱",
-    "프로그램별 가공시간 산출",
-    "NC와 요약 파일 매칭",
-    "NC와 가공시간 매칭",
     "NC와 Telemetry 매칭",
     "NC 프로그램 Feature 생성",
-    "가감속 Feature 생성",
     "Model 1 학습 데이터 연결",
     "Model 1 학습",
 ]
@@ -57,9 +55,9 @@ DETAIL_FIELDS = [
     "matched_rows",
     "unmatched_rows",
     "execution_count",
-    "clean_execution_count",
+    "valid_cycle_count",
     "run_minutes_total",
-    "mapping_status",
+    "target_method",
     "note",
 ]
 
@@ -112,17 +110,6 @@ def read_row_count(path: Path) -> tuple[int, int]:
         return len(rows), 0
     errors = sum(1 for row in rows if clean(row.get("error")))
     return len(rows), errors
-
-
-def find_file(root: Path, filename: str) -> Path | None:
-    """Find an exact filename below a root without failing on a missing root."""
-    if not root.is_dir():
-        return None
-    direct = root / filename
-    if direct.is_file():
-        return direct
-    matches = sorted(path for path in root.rglob(filename) if path.is_file())
-    return matches[0] if matches else None
 
 
 @lru_cache(maxsize=8)
@@ -190,9 +177,9 @@ def base_record(program: dict[str, str], process_name: str) -> dict[str, object]
         "matched_rows": "",
         "unmatched_rows": "",
         "execution_count": "",
-        "clean_execution_count": "",
+        "valid_cycle_count": "",
         "run_minutes_total": "",
-        "mapping_status": "",
+        "target_method": "",
         "note": "",
     }
 
@@ -274,98 +261,54 @@ def build_nc_parse_record(paths: DatasetPaths, program: dict[str, str]) -> dict[
     return record
 
 
-def build_target_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
-    """Check whether a program-level machining-time target exists."""
-    record = base_record(program, "프로그램별 가공시간 산출")
-    source = paths.runtime_csv_root / "runtime_program_executions.csv"
-    target_path = paths.preprocessing_root / "program_machining_time.csv"
-    set_paths(record, paths.work_root, source if source.is_file() else None, target_path if target_path.is_file() else None)
-    candidates = target_candidates(rows, program["program_file"])
+def build_cycle_detection_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
+    """Check whether runtime samples produced detected cycles for one NC program."""
+    record = base_record(program, "프로그램 실행 회차 검출")
+    source = paths.runtime_csv_root / "runtime_samples.csv"
+    details_path = paths.analysis_root / "validation" / "program_cycle_details.csv"
+    set_paths(record, paths.work_root, source if source.is_file() else None, details_path if details_path.is_file() else None)
+    candidates = mapping_candidates(rows, program)
     record["evidence_rows"] = len(candidates)
-    if not source.is_file() or not target_path.is_file():
-        record["note"] = "원본 실행 데이터 또는 Target CSV 없음"
+    if not source.is_file() or not details_path.is_file():
+        record["note"] = "runtime_samples.csv 또는 program_cycle_details.csv 없음"
         return record
     if not candidates:
         record["status"] = "미매칭"
-        record["note"] = "program_file 기준 Target 행 없음"
+        record["note"] = "program_id 기준 검출 회차 없음"
         return record
-    if len(candidates) > 1:
-        record["status"] = "검증 필요"
-        record["note"] = f"동일 파일명 Target 후보 {len(candidates)}개"
-    else:
-        record["status"] = "완료"
-    row = candidates[0]
-    record["execution_count"] = row.get("execution_count", "")
-    record["clean_execution_count"] = row.get("clean_execution_count", "")
-    record["run_minutes_total"] = row.get("run_minutes_total", "")
-    record["note"] = (record["note"] + "; " if record["note"] else "") + (
-        f"실행 {clean(row.get('execution_count'))}회, 실행 {clean(row.get('run_minutes_total'))}분"
-    )
+    record["status"] = "완료"
+    record["execution_count"] = len(candidates)
+    run_seconds = [as_number(row.get("run_seconds")) for row in candidates]
+    total_seconds = sum(value for value in run_seconds if value is not None)
+    record["run_minutes_total"] = round(total_seconds / 60, 2)
+    record["note"] = f"검출 회차 {len(candidates)}건"
     return record
 
 
-def build_summary_match_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
-    """Check NC-to-tool-summary matching for one program."""
-    record = base_record(program, "NC와 요약 파일 매칭")
-    path = find_file(paths.parsed_nc_root, "nc_tool_db_match.csv")
-    source = paths.nc_root / program["process_folder"] / program["program_file"]
-    set_paths(record, paths.work_root, source if source.is_file() else None, path)
-    candidates = [
-        row
-        for row in rows
-        if norm(row.get("process")) == norm(program["process_folder"])
-        and norm(row.get("program_name")) == norm(program["program_file"])
-    ]
-    record["evidence_rows"] = len(candidates)
-    if path is None:
-        record["note"] = "nc_tool_db_match.csv 없음"
-    elif not candidates:
-        record["status"] = "미매칭"
-        record["note"] = "공정·파일명 기준 요약 매칭 행 없음"
-    elif len(candidates) > 1:
-        record["status"] = "검증 필요"
-        record["note"] = f"요약 매칭 후보 {len(candidates)}개"
-    else:
-        row = candidates[0]
-        exists = clean(row.get("존재 여부")).lower()
-        tool_match = clean(row.get("Tool D/B 일치 여부")).lower()
-        if exists not in {"o", "ok", "y", "yes"} or (tool_match and tool_match not in {"o", "ok", "y", "yes"}):
-            record["status"] = "검증 필요"
-            record["note"] = "요약 파일 행은 있으나 존재 여부 또는 Tool D/B 일치 여부 확인 필요"
-        else:
-            record["status"] = "완료"
-    return record
-
-
-def build_target_match_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
-    """Check NC-to-machining-time matching for one program."""
-    record = base_record(program, "NC와 가공시간 매칭")
-    source = paths.nc_root / program["process_folder"] / program["program_file"]
-    path = paths.preprocessing_root / "program_machining_time_with_process.csv"
+def build_cycle_target_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
+    """Check whether one representative cycle Target exists for an NC program."""
+    record = base_record(program, "회차 기준 Target 생성")
+    source = paths.analysis_root / "validation" / "program_cycle_details.csv"
+    path = paths.preprocessing_root / "program_cycle_target.csv"
     set_paths(record, paths.work_root, source if source.is_file() else None, path if path.is_file() else None)
     candidates = mapping_candidates(rows, program)
     record["evidence_rows"] = len(candidates)
     if not path.is_file():
-        record["note"] = "program_machining_time_with_process.csv 없음"
+        record["note"] = "program_cycle_target.csv 없음"
         return record
     if not candidates:
         record["status"] = "미매칭"
-        record["note"] = "program_id 기준 매칭 행 없음"
+        record["note"] = "program_id 기준 회차 Target 없음"
         return record
-    row = candidates[0]
-    mapping_status = clean(row.get("mapping_status"))
-    record["mapping_status"] = mapping_status
-    if len(candidates) > 1 or mapping_status == "ambiguous":
+    if len(candidates) > 1:
         record["status"] = "검증 필요"
-        record["note"] = f"매칭 후보 {len(candidates)}개 또는 중복 파일명"
-    elif mapping_status == "matched":
-        record["status"] = "완료"
-    elif mapping_status == "not_found":
-        record["status"] = "미매칭"
-        record["note"] = "Target에 있으나 NC 파일 후보 없음"
+        record["note"] = f"중복 회차 Target {len(candidates)}개"
     else:
-        record["status"] = "검증 필요"
-        record["note"] = f"mapping_status={mapping_status or '공란'}"
+        record["status"] = "완료"
+        record["run_minutes_total"] = candidates[0].get("run_minutes_total", "")
+        record["valid_cycle_count"] = candidates[0].get("valid_cycle_count", "")
+        record["target_method"] = candidates[0].get("target_method", "")
+        record["note"] = f"방법={clean(candidates[0].get('target_method'))}, 유효 회차={clean(candidates[0].get('valid_cycle_count'))}"
     return record
 
 
@@ -454,40 +397,11 @@ def build_feature_record(paths: DatasetPaths, program: dict[str, str], rows: lis
     return record
 
 
-def build_acceleration_record(paths: DatasetPaths, program: dict[str, str]) -> dict[str, object]:
-    """Check acceleration source presence and whether derived output exists."""
-    record = base_record(program, "가감속 Feature 생성")
-    source_root = paths.data_root / "가감속 계산 data"
-    output_path = paths.feature_engineering_root / "acceleration_features.csv"
-    source_matches = [
-        path
-        for path in source_root.rglob("*")
-        if path.is_file() and norm(program["program_file"]).replace(".h", "") in norm(path.name).replace(".h", "")
-    ] if source_root.is_dir() else []
-    output_rows = read_csv(output_path)[1] if output_path.is_file() else []
-    output_matches = [
-        row for row in output_rows
-        if norm(row.get("program_id")) == norm(program["program_id"])
-    ]
-    source = source_matches[0] if source_matches else None
-    output = output_path if output_matches else None
-    set_paths(record, paths.work_root, source, output)
-    record["evidence_rows"] = len(source_matches)
-    if output_matches:
-        record["status"] = "완료"
-        record["note"] = f"가감속 Feature 산출물 {len(output_matches)}개"
-    elif source_matches:
-        record["note"] = f"원본 {len(source_matches)}개 확인, Feature 산출물 없음"
-    else:
-        record["note"] = "작업번호와 일치하는 가감속 원본 없음"
-    return record
-
-
 def build_training_record(paths: DatasetPaths, program: dict[str, str], rows: list[dict[str, str]]) -> dict[str, object]:
     """Check whether a program is included in Model 1 training data."""
     record = base_record(program, "Model 1 학습 데이터 연결")
     feature_path = paths.model1.features_root / f"program_features_{paths.dataset_name}.csv"
-    target_path = paths.preprocessing_root / "program_machining_time_with_process.csv"
+    target_path = paths.reviewed_target_path
     path = paths.model1.datasets_root / f"model1_training_{paths.dataset_name}.csv"
     candidates = feature_candidates(rows, program)
     source_paths = [feature_path, target_path]
@@ -502,7 +416,7 @@ def build_training_record(paths: DatasetPaths, program: dict[str, str], rows: li
         record["note"] = f"{path.name} 없음"
     elif not candidates:
         record["status"] = "제외"
-        record["note"] = "학습 CSV에 없음(매칭 또는 Target 필터로 제외 가능)"
+        record["note"] = "학습 CSV에 없음(Feature 또는 확정 타깃 미연결 가능)"
     elif len(candidates) > 1:
         record["status"] = "검증 필요"
         record["note"] = f"학습 행 {len(candidates)}개"
@@ -538,27 +452,23 @@ def build_model_record(paths: DatasetPaths, program: dict[str, str], training_ro
 def build_detail_rows(paths: DatasetPaths) -> list[dict[str, object]]:
     """Build all process-status rows for every source NC program."""
     programs = build_program_inventory(paths)
-    target_path = paths.preprocessing_root / "program_machining_time.csv"
-    target_with_process_path = paths.preprocessing_root / "program_machining_time_with_process.csv"
-    summary_path = find_file(paths.parsed_nc_root, "nc_tool_db_match.csv")
+    cycle_details_path = paths.analysis_root / "validation" / "program_cycle_details.csv"
+    cycle_target_path = paths.preprocessing_root / "program_cycle_target.csv"
     features_path = paths.model1.features_root / f"program_features_{paths.dataset_name}.csv"
     training_path = paths.model1.datasets_root / f"model1_training_{paths.dataset_name}.csv"
-    target_rows = read_target_rows(target_path)
-    target_with_process_rows = read_target_rows(target_with_process_path)
-    summary_rows = read_csv(summary_path)[1] if summary_path else []
+    cycle_rows = read_target_rows(cycle_details_path)
+    cycle_target_rows = read_target_rows(cycle_target_path)
     feature_rows = read_target_rows(features_path)
     training_rows = read_target_rows(training_path)
     detail: list[dict[str, object]] = []
     for program in programs:
         detail.extend(
             [
+                build_cycle_detection_record(paths, program, cycle_rows),
+                build_cycle_target_record(paths, program, cycle_target_rows),
                 build_nc_parse_record(paths, program),
-                build_target_record(paths, program, target_rows),
-                build_summary_match_record(paths, program, summary_rows),
-                build_target_match_record(paths, program, target_with_process_rows),
                 build_telemetry_record(paths, program),
                 build_feature_record(paths, program, feature_rows),
-                build_acceleration_record(paths, program),
                 build_training_record(paths, program, training_rows),
                 build_model_record(paths, program, training_rows),
             ]

@@ -17,6 +17,11 @@ DATASET_NAME = os.environ.get("TOOLPATH_DATASET", "26M2270D_F03")
 DATA_ROOT = WORK_ROOT / "data" / DATASET_NAME
 TEST_ROOT = WORK_ROOT / "분석 테스트 데이터" / DATASET_NAME
 ANALYSIS_BASE_ROOT = WORK_ROOT / ANALYSIS_DIR_NAME
+TARGETS_DIR_NAME = "targets"
+REVIEWED_TARGET_PREFIX = "reviewed_program_target_"
+TARGETS_ROOT = ANALYSIS_BASE_ROOT / TARGETS_DIR_NAME
+TARGET_REVIEW_ROOT = TARGETS_ROOT / "review"
+TARGET_TESTS_ROOT = ANALYSIS_BASE_ROOT / "target_tests"
 ANALYSIS_ROOT = ANALYSIS_BASE_ROOT / DATASET_NAME
 PREPROCESSING_ROOT = ANALYSIS_ROOT / "preprocessing"
 TELEMETRY_MATCH_ROOT = ANALYSIS_ROOT / "nc telemetry match"
@@ -26,6 +31,14 @@ STATISTICS_ROOT = ANALYSIS_ROOT / "통계"
 NC_ROOT = DATA_ROOT / "nc data"
 PARSED_NC_ROOT = ANALYSIS_ROOT / "nc data"
 MACHINING_ROOT = DATA_ROOT / "시계열 data" / "가공"
+
+
+def get_reviewed_target_path(analysis_root: Path, dataset_name: str) -> Path:
+    """Return the approved machining-time CSV for one work order."""
+    return Path(analysis_root) / TARGETS_DIR_NAME / f"{REVIEWED_TARGET_PREFIX}{dataset_name}.csv"
+
+
+REVIEWED_TARGET_PATH = get_reviewed_target_path(ANALYSIS_BASE_ROOT, DATASET_NAME)
 
 
 @dataclass(frozen=True)
@@ -47,6 +60,19 @@ def get_model_paths(analysis_root: Path, model_name: str) -> ModelPaths:
         datasets_root=root / "datasets",
         models_root=root / "models",
     )
+
+
+def require_training_datasets(paths: list[Path]) -> list[Path]:
+    """Keep the declared filenames and reject duplicate or missing training files."""
+    if not paths:
+        raise ValueError("학습 입력 파일 목록이 비어 있습니다.")
+    absolute_paths = [path.absolute() for path in paths]
+    if len({path.resolve() for path in absolute_paths}) != len(absolute_paths):
+        raise ValueError("학습 입력 파일 목록에 중복 경로가 있습니다.")
+    missing = [str(path) for path in absolute_paths if not path.is_file()]
+    if missing:
+        raise FileNotFoundError("학습 입력 파일이 없습니다: " + ", ".join(missing))
+    return absolute_paths
 
 
 MODEL1_PATHS = get_model_paths(ANALYSIS_BASE_ROOT, "model1")
@@ -73,11 +99,27 @@ class DatasetPaths:
     runtime_root: Path
     runtime_csv_root: Path
     runtime_json_root: Path
+    raw_nc_root: Path | None = None
 
     @property
     def analysis_base_root(self) -> Path:
         """Return the shared analysis folder containing every work order."""
         return self.analysis_root.parent
+
+    @property
+    def reviewed_target_path(self) -> Path:
+        """Return the approved machining-time CSV for this work order."""
+        return get_reviewed_target_path(self.analysis_base_root, self.dataset_name)
+
+    @property
+    def source_nc_root(self) -> Path:
+        """Return the original NC source folder."""
+        return self.raw_nc_root or self.data_root / "nc data"
+
+    @property
+    def nc_structure_manifest(self) -> Path:
+        """Return the raw-to-normalized NC path manifest."""
+        return self.analysis_root / "validation" / "nc_structure_manifest.csv"
 
     @property
     def preprocessing_root(self) -> Path:
@@ -156,9 +198,14 @@ def get_dataset_paths(dataset_name: str, work_root: Path | None = None, runtime_
     test_root = root / "분석 테스트 데이터" / dataset_name
     analysis_base_root = root / ANALYSIS_DIR_NAME
     analysis_root = analysis_base_root / dataset_name
-    nc_root = data_root / "nc data"
+    raw_nc_root = data_root / "nc data"
+    nc_root = raw_nc_root
     parsed_nc_root = analysis_root / "nc data"
     machining_root = data_root / "시계열 data" / "가공"
+    if runtime_root is None and dataset_name.casefold() == DATASET_NAME.casefold():
+        configured = os.environ.get("TOOLPATH_RUNTIME_BUNDLE")
+        if configured:
+            runtime_root = Path(configured)
     resolved_runtime = resolve_runtime_root_for(machining_root, dataset_name, runtime_root)
     runtime_csv = resolved_runtime / "csv" if (resolved_runtime / "csv").is_dir() else resolved_runtime
     return DatasetPaths(
@@ -173,6 +220,7 @@ def get_dataset_paths(dataset_name: str, work_root: Path | None = None, runtime_
         runtime_root=resolved_runtime,
         runtime_csv_root=runtime_csv,
         runtime_json_root=resolved_runtime / "json",
+        raw_nc_root=raw_nc_root,
     )
 
 
@@ -182,6 +230,14 @@ def resolve_runtime_root() -> Path:
     return resolve_runtime_root_for(MACHINING_ROOT, DATASET_NAME, Path(configured) if configured else None)
 
 
-RUNTIME_ROOT = resolve_runtime_root()
-RUNTIME_CSV_ROOT = RUNTIME_ROOT / "csv" if (RUNTIME_ROOT / "csv").is_dir() else RUNTIME_ROOT
-RUNTIME_JSON_ROOT = RUNTIME_ROOT / "json"
+def __getattr__(name: str) -> Path:
+    """Resolve legacy runtime defaults only when a script requests them."""
+    if name not in {"RUNTIME_ROOT", "RUNTIME_CSV_ROOT", "RUNTIME_JSON_ROOT"}:
+        raise AttributeError(name)
+    root = resolve_runtime_root()
+    if name == "RUNTIME_CSV_ROOT":
+        csv_root = root / "csv"
+        return csv_root if csv_root.is_dir() else root
+    if name == "RUNTIME_JSON_ROOT":
+        return root / "json"
+    return root
