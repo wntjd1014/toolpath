@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import runpy
 import stat
 import subprocess
 import sys
@@ -78,6 +79,8 @@ class Stage:
     also_in_model_mode: bool = False
     output_members: tuple[Path, ...] = ()
     require_new_output: bool = False
+    reuse_existing_outputs: bool = False
+    target_review_source: Path | None = None
 
 
 def discover_datasets(work_root: Path) -> list[str]:
@@ -142,6 +145,8 @@ def build_stages(
     cycle_events = validation_root / "program_cycle_events.csv"
     cycle_target = preprocessing_root / "program_cycle_target.csv"
     reviewed_target = paths.reviewed_target_path
+    target_review = reviewed_target.parent / "review" / f"target_review_{dataset}.csv"
+    saved_review = target_review if target_review.is_file() else None
     cycle_target_audit = preprocessing_root / "program_cycle_target_audit.csv"
     features = features_root / f"program_features_{dataset}.csv"
     training = datasets_root / f"model1_training_{dataset}.csv"
@@ -218,6 +223,31 @@ def build_stages(
             ],
             [cycle_details, nc_root],
             [cycle_target, cycle_target_audit],
+        ),
+        Stage(
+            "확정 Target 생성",
+            code_root / "03_build" / "build_automatic_target_review.py",
+            [
+                sys.executable,
+                str(code_root / "03_build" / "build_automatic_target_review.py"),
+                "--project-root",
+                str(work_root),
+                "--cycle-root",
+                str(analysis_base_root),
+                "--work-order",
+                dataset,
+                "--output-dir",
+                str(target_review.parent),
+                "--target-output-dir",
+                str(reviewed_target.parent),
+            ],
+            [saved_review] if saved_review is not None else [
+                cycle_details, cycle_events, runtime_csv / "runtime_samples.csv", nc_root,
+            ],
+            [reviewed_target],
+            required=True,
+            reuse_existing_outputs=True,
+            target_review_source=saved_review,
         ),
         Stage(
             "NC 파일 파싱",
@@ -521,11 +551,34 @@ def updated_outputs(stage: Stage, before: dict, after: dict) -> list[Path]:
     return updated
 
 
+def outputs_complete(snapshot: dict) -> bool:
+    """Check that every declared output has a complete set of files."""
+    return all(
+        any(None not in stamps for stamps in matches.values())
+        for matches in snapshot.values()
+    )
+
+
+def publish_saved_target_review(script: Path, source: Path, output: Path) -> None:
+    """Publish the selected rows from an existing review using the target code's converter."""
+    converter = runpy.run_path(str(script))
+    work_order = source.stem.removeprefix(converter["REVIEW_PREFIX"])
+    targets = converter["read_selected_targets"](source, work_order)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    converter["write_targets"](output, targets, overwrite=False)
+    print(f"  기존 검토 CSV에서 확정 Target {len(targets)}개 생성: {output}")
+
+
 def run_stage(stage: Stage, index: int, total: int, environment: dict[str, str]) -> str:
     """Execute one approved work-order stage and verify its declared outputs."""
     if not stage.script.is_file():
         print(f"  오류: 코드 파일이 없습니다: {stage.script}")
         return "failed"
+
+    before = output_snapshot(stage)
+    if stage.reuse_existing_outputs and outputs_complete(before):
+        print(f"  기존 산출물 재사용: {', '.join(str(path) for path in stage.outputs)}")
+        return "skipped"
 
     missing = missing_paths(stage.inputs)
     if missing:
@@ -534,14 +587,21 @@ def run_stage(stage: Stage, index: int, total: int, environment: dict[str, str])
             print(f"    - {path}")
         return "failed"
 
-    before = output_snapshot(stage)
     started = time.perf_counter()
     print("  실행 시작")
-    result = subprocess.run(stage.command, cwd=CODE_ROOT.parent, env=environment)
+    if stage.target_review_source is not None:
+        try:
+            publish_saved_target_review(stage.script, stage.target_review_source, stage.outputs[0])
+        except (OSError, ValueError) as error:
+            print(f"  실패: {error}")
+            return "failed"
+    else:
+        result = subprocess.run(stage.command, cwd=CODE_ROOT.parent, env=environment)
+        if result.returncode != 0:
+            elapsed = time.perf_counter() - started
+            print(f"  실패: return code={result.returncode}, 경과={elapsed:.1f}초")
+            return "failed"
     elapsed = time.perf_counter() - started
-    if result.returncode != 0:
-        print(f"  실패: return code={result.returncode}, 경과={elapsed:.1f}초")
-        return "failed"
     after = output_snapshot(stage)
     updated = set(updated_outputs(stage, before, after))
     incomplete = [path for path in stage.outputs if path not in updated]
@@ -713,11 +773,7 @@ def main() -> int:
             if action == "skip":
                 skipped += 1
                 context = "전체 작업번호 통합" if stage.scope == "global" else paths.dataset_name
-                existing = output_snapshot(stage)
-                complete = all(
-                    any(None not in stamps for stamps in matches.values())
-                    for matches in existing.values()
-                )
+                complete = outputs_complete(output_snapshot(stage))
                 detail = "기존 산출물 있음 (갱신 확인 생략)" if complete else "기존 필수 산출물 일부 또는 전부 없음"
                 print(f"  건너뜀 [{context}] {stage.name}: {detail}")
                 continue

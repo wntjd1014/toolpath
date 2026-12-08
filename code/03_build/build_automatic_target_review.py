@@ -251,6 +251,32 @@ def percentile(values, fraction):
     return ordered[math.ceil(len(ordered) * fraction) - 1]
 
 
+def rapid_crossing(samples, positions, lower, upper, first_machining):
+    """Return rapid observations across the stop window and their largest sample gap."""
+    start_line = None
+    previous_epoch = None
+    max_gap_seconds = 0
+    for sample in samples:
+        if sample >= first_machining:
+            break
+        if (sample.machine != first_machining.machine or sample.tool != first_machining.tool
+                or not sample.running or sample.feed != RAPID_FEED):
+            start_line = previous_epoch = None
+            continue
+        if start_line is not None and previous_epoch is not None:
+            max_gap_seconds = max(max_gap_seconds, sample.epoch - previous_epoch)
+        previous_epoch = sample.epoch
+        position = positions.get(sample.line)
+        if position is None:
+            continue
+        if position < lower:
+            start_line = sample.line
+            max_gap_seconds = 0
+        elif position > upper and start_line is not None:
+            return start_line, sample.line, max_gap_seconds
+    return None
+
+
 def resumed(from_row, before, after, intervening, path, nc, search_ratio):
     """Return a confirmed or unresolved resume when the traces show a plausible connection."""
     body, stop = int(num(from_row, "body_start_label")), int(num(from_row, "last_line"))
@@ -278,7 +304,7 @@ def resumed(from_row, before, after, intervening, path, nc, search_ratio):
             return False, f"중단 {stop}번 재도달이 관측됐으나 사이 구간에도 본체 가공이 있어 합산 판단 필요"
         return None
     labels = {s.line for pair in (*previous, *following) for s in pair}
-    labels.update(s.line for s in after if body <= s.line <= nc.last_cut)
+    labels.update(s.line for s in after if s.line >= 0 and (body <= s.line <= nc.last_cut or s.feed == RAPID_FEED))
     labels.add(stop)
     labels.add(after[0].line)
     pos = block_positions(path, labels)
@@ -295,11 +321,23 @@ def resumed(from_row, before, after, intervening, path, nc, search_ratio):
     tolerance_rate = percentile(rates, .9)
     midpoint = pos[stop]
     first_position = pos.get(after[0].line)
+    first_machining = next((a for a, _ in following if a.machine == before[-1].machine), None)
     unresolved = ""
     for a, b in following:
         if a.tool != tool or a.machine != before[-1].machine or a.line not in pos or b.line not in pos:
             continue
         distance = math.ceil(tolerance_rate * min(b.epoch - a.epoch, REFERENCE_SAMPLE_SECONDS))
+        if a == first_machining and pos[a.line] > midpoint + distance:
+            crossing = rapid_crossing(after, pos, midpoint - distance, midpoint + distance, a)
+            if crossing is not None:
+                start, end, max_gap_seconds = crossing
+                stop_window = f"중단 {stop}번(허용 ±{distance}블록)"
+                if max_gap_seconds > REFERENCE_SAMPLE_SECONDS:
+                    evidence = (f"{stop_window} 양쪽 {start}·{end}번에서 급이송 관측. "
+                                f"샘플 최대 간격 {max_gap_seconds}초로 급이송 연속성 미확인")
+                else:
+                    evidence = f"{stop_window}을 {start}→{end}번 급이송으로 건너뜀"
+                return False, f"{evidence}. 정상 이송 전진은 {a.line}번부터 관측돼 중간 가공 미확인"
         near = abs(pos[a.line] - midpoint) <= distance
         progress = pos[b.line] > midpoint
         if not near and progress:
