@@ -2,6 +2,7 @@ r"""기존 NC 파싱 결과에서 작업번호별 XYZ 이동시간을 추정하�
 
 작업번호 전체: python "D:\toolpath\code\06_bell\estimate_bell_time.py" --work-order 26M2270D_F03
 여러 작업번호: --work-order 뒤에 작업번호를 공백으로 구분해 입력
+명령별 예측시간도 저장: --work-order에 --write-block-details 추가
 일부 프로그램만 검증: --program-id "3축정삭/SS44.H" 추가
 출력: 프로젝트의 analysis\bell_test\<작업번호>\<실행번호> 아래에 비교·통계 CSV 저장
 기존 단일 파일 실행: --blocks에 *_nc_blocks.csv 지정. --blocks-out으로 상세 출력 가능.
@@ -28,7 +29,7 @@ AXIS_FEED_MM_S = tuple(value / 60 for value in (50000, 35000, 35000))
 AXIS_RAPID_MM_S = tuple(value / 60 for value in (50000, 35000, 35000))
 AXIS_A = (1200.0,) * 3
 AXIS_J = (15000.0,) * 3
-PATH_SPEED, PATH_A, PATH_J = 1666.65, 1200.0, 15000.0
+PATH_SPEED, PATH_A, PATH_J = 1666.65, 1200.0 * math.sqrt(3), 15000.0
 JERK_FACTOR = 10 / math.sqrt(3)
 EPS = 1e-9
 BLOCK_FIELDS = {
@@ -37,6 +38,15 @@ BLOCK_FIELDS = {
     "a_commanded", "c_commanded", "cycle_call",
 }
 STOP_EVENTS = {"PROGRAM_CALL", "CALL_LABEL", "TOOL_CALL", "PLANE", "CYCLE_CALL"}
+COMPARISON_FIELDS = (
+    "program_id", "actual_run_minutes", "bell_xyz_minutes", "error_minutes",
+    "absolute_error_pct", "status", "process_folder", "bell_feed_minutes", "bell_rapid_minutes",
+)
+STATISTICS_FIELDS = (
+    "scope", "process_folder", "actual_run_minutes_sum", "bell_xyz_minutes_sum",
+    "total_error_minutes", "total_error_pct", "mae_minutes", "wape_pct", "mape_pct",
+    "compared_count", "program_count", "missing_target_count",
+)
 
 
 @dataclass(slots=True)
@@ -397,7 +407,7 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
     }
 
 
-def program_comparison(work_order, key, program, target, tolerance):
+def program_comparison(work_order, key, program, target, tolerance, blocks_out=None):
     """프로그램 한 건의 예측·실측 시간과 매칭 상태를 만든다."""
     raw_id = (program or target)[0]
     process, file_name = raw_id.rsplit("/", 1) if "/" in raw_id else ("", raw_id)
@@ -412,8 +422,12 @@ def program_comparison(work_order, key, program, target, tolerance):
     if not program:
         return row
     try:
-        estimate_row = estimate_program(program[1], tolerance)
+        if blocks_out is not None:
+            blocks_out.parent.mkdir(parents=True, exist_ok=True)
+        estimate_row = estimate_program(program[1], tolerance, blocks_out=blocks_out)
     except (OSError, ValueError, csv.Error) as error:
+        if blocks_out is not None:
+            blocks_out.unlink(missing_ok=True)
         row.update(status="calculation_failed", note=str(error))
         print(f"  {key}: {error}", flush=True)
         return row
@@ -461,17 +475,18 @@ def summarize(rows, work_order, scope, process, selection):
     }
 
 
-def write_rows(path, rows):
+def write_rows(path, rows, fields):
     """분 단위 결과와 오차율을 UTF-8 CSV로 저장한다."""
     with path.open("x", encoding="utf-8-sig", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(file, fieldnames=fields)
         writer.writeheader()
         for row in rows:
+            values = {field: row[field] for field in fields}
             writer.writerow({key: f"{value:.6f}" if isinstance(value, float) else value
-                             for key, value in row.items()})
+                             for key, value in values.items()})
 
 
-def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids):
+def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids, *, write_block_details=False):
     """작업번호의 프로그램 비교표와 작업번호·공정 통계를 생성한다."""
     programs = find_programs(analysis_root / work_order / "nc data")
     target_path = analysis_root / "targets" / f"reviewed_program_target_{work_order}.csv"
@@ -481,25 +496,28 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
         if unknown := selected_ids - keys:
             raise ValueError(f"파싱·실측 목록에 없는 프로그램: {', '.join(sorted(unknown))}")
         keys = selected_ids
-    rows = []
-    for i, key in enumerate(sorted(keys), start=1):
-        print(f"[{work_order}] {i}/{len(keys)} {key}", flush=True)
-        rows.append(program_comparison(work_order, key, programs.get(key), targets.get(key), tolerance))
-    groups = defaultdict(list)
-    for row in rows:
-        groups[row["process_folder"]].append(row)
-    selection = "selected_programs" if selected_ids else "full_work_order"
-    stats = [summarize(rows, work_order, "work_order", "", selection)]
-    stats.extend(summarize(group, work_order, "process", process, selection)
-                 for process, group in sorted(groups.items()))
     parent = output_root / work_order
     parent.mkdir(parents=True, exist_ok=True)
     destination = parent / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     with TemporaryDirectory(dir=parent) as tmp:
         stage = Path(tmp) / "result"
         stage.mkdir()
-        write_rows(stage / "program_comparison.csv", rows)
-        write_rows(stage / "bell_statistics.csv", stats)
+        rows = []
+        for i, key in enumerate(sorted(keys), start=1):
+            print(f"[{work_order}] {i}/{len(keys)} {key}", flush=True)
+            program = programs.get(key)
+            blocks_out = stage / "block_details" / f"{program[0]}_bell_blocks.csv" if write_block_details and program else None
+            rows.append(program_comparison(work_order, key, program, targets.get(key), tolerance, blocks_out))
+
+        groups = defaultdict(list)
+        for row in rows:
+            groups[row["process_folder"]].append(row)
+        selection = "selected_programs" if selected_ids else "full_work_order"
+        stats = [summarize(rows, work_order, "work_order", "", selection)]
+        stats.extend(summarize(group, work_order, "process", process, selection)
+                     for process, group in sorted(groups.items()))
+        write_rows(stage / "program_comparison.csv", rows, COMPARISON_FIELDS)
+        write_rows(stage / "bell_statistics.csv", stats, STATISTICS_FIELDS)
         stage.rename(destination)
     print(f"[{work_order}] compared={stats[0]['compared_count']}/{len(rows)} -> {destination}")
     return destination
@@ -516,6 +534,8 @@ def main():
     parser.add_argument("--program-id", action="append", help="미리보기할 공정경로/프로그램명, 반복 지정 가능")
     parser.add_argument("--events", type=Path, help="단일 프로그램의 이벤트 CSV")
     parser.add_argument("--blocks-out", type=Path, help="단일 프로그램의 상세 블록 CSV")
+    parser.add_argument("--write-block-details", action="store_true",
+                        help="작업번호 실행 시 block_details에 프로그램별 상세 블록 CSV 저장")
     parser.add_argument("--corner-tolerance-mm", type=float, default=0.0,
                         help="프로그램 공차가 없거나 리셋된 구간의 기본 공차(mm)")
     args = parser.parse_args()
@@ -532,10 +552,11 @@ def main():
             if not re.fullmatch(r"[A-Za-z0-9_-]+", work_order):
                 parser.error(f"유효하지 않은 작업번호: {work_order}")
             run_work_order(args.analysis_root, output_root, work_order, tolerance,
-                           {normalize_id(value) for value in args.program_id or ()})
+                           {normalize_id(value) for value in args.program_id or ()},
+                           write_block_details=args.write_block_details)
         return
-    if args.program_id:
-        parser.error("--program-id는 --work-order와 함께 사용합니다.")
+    if args.program_id or args.write_block_details:
+        parser.error("--program-id와 --write-block-details는 --work-order와 함께 사용합니다.")
     result = estimate_program(args.blocks, tolerance, args.events, args.blocks_out)
     result.update(
         scope="explicit_linear_xyz_motion", feed_override_percent=100,
