@@ -15,7 +15,7 @@
 N은 해당 과정의 모든 작업번호를 건너뛰고 다음 과정으로 이동하며,
 Q는 전체 실행을 중단합니다. 기존 산출물은 각 기존 코드의 동작에 따라 덮어써질 수 있습니다.
 
-현재 선형 보정 Model 2 학습은 --mode model2-linear로 v06 확정 데이터를 사용합니다.
+현재 선형 보정 Model 2 학습은 --mode model2-linear로 표준 전처리 산출물을 사용합니다.
 model/all 모드의 Model 1 학습은 작업번호별 학습 CSV를 사용합니다.
 --dataset을 지정하면 해당 작업번호의 단계만 실행합니다.
 --dataset을 생략하면 전체 작업번호를 처리한 후 통합 모델 단계를 한 번만 실행합니다.
@@ -39,7 +39,10 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.model_runs import numbered_run_dirs  # noqa: E402
-from common.paths import WORK_ROOT, DatasetPaths, get_dataset_paths  # noqa: E402
+from common.paths import (  # noqa: E402
+    ANALYSIS_DIR_NAME, WORK_ROOT, DatasetPaths, get_dataset_paths, get_feature_engineering_root,
+    get_model_paths, get_reviewed_target_path,
+)
 
 
 PROCESS_MODES = ("with_process", "without_process")
@@ -453,19 +456,37 @@ def build_stages(
     ]
 
 
-def build_linear_model2_stage(work_root: Path) -> Stage:
-    """Define the current Model 2 training stage for the reviewed v06 cohort."""
-    from common.model2_training import LINEAR_MODEL_NAME, linear_run_root_for, models_root_for
+def build_linear_model2_stages(work_root: Path) -> list[Stage]:
+    """Build the reviewed Model 2 dataset and train it from current analysis outputs."""
+    from common.model2_training import LINEAR_MODEL_NAME, linear_run_root_for, reviewed_model2_root
 
-    models_root = models_root_for(work_root)
-    script = work_root / "code" / "05_model" / "model2" / "train_model2_linear_residual.py"
-    reference = models_root / "feed_time_262"
-    return Stage(
+    work_orders = discover_datasets(work_root)
+    analysis_root = work_root / ANALYSIS_DIR_NAME
+    model1_root = get_model_paths(analysis_root, "model1").datasets_root
+    reviewed_root = reviewed_model2_root(analysis_root)
+    dataset_names = [f"model1_training_{job}.csv" for job in work_orders]
+    datasets = [reviewed_root / "nc_engineered" / name for name in dataset_names]
+    targets = [get_reviewed_target_path(analysis_root, job) for job in work_orders]
+    build_script = work_root / "code" / "03_build" / "build_model2_training_dataset.py"
+    train_script = work_root / "code" / "05_model" / "model2" / "train_model2_linear_residual.py"
+    prepare = Stage(
+        "Model 2 학습 데이터 생성",
+        build_script,
+        [sys.executable, "-B", str(build_script), "--mode", "reviewed-nc",
+         "--analysis-root", str(analysis_root), "--target-root", str(targets[0].parent),
+         "--output-root", str(reviewed_root), "--work-orders", *work_orders],
+        [*targets, *(model1_root / name for name in dataset_names),
+         *(get_feature_engineering_root(analysis_root, job) / "nc_engineered_features.csv" for job in work_orders)],
+        datasets,
+        phase="model",
+        scope="global",
+    )
+    train = Stage(
         "Model 2 선형 보정 + ExtraTrees 통합 학습",
-        script,
-        [sys.executable, "-B", str(script)],
-        [reference / "config.json", reference / "feed_time_features.csv",
-         reference / "cv_predictions.csv", models_root / "blend_262" / "cv_predictions.csv"],
+        train_script,
+        [sys.executable, "-B", str(train_script), "--analysis-root", str(analysis_root),
+         "--datasets", *(str(path) for path in datasets)],
+        [*datasets, *(analysis_root / job / "nc data" for job in work_orders)],
         [linear_run_root_for(work_root) / "run_N"],
         phase="model",
         scope="global",
@@ -476,21 +497,27 @@ def build_linear_model2_stage(work_root: Path) -> Stage:
         ),
         require_new_output=True,
     )
+    return [prepare, train]
 
 
 def run_linear_model2_stage(work_root: Path) -> int:
-    """Run the reviewed training stage after confirmation and check the new output."""
-    stage = build_linear_model2_stage(work_root)
+    """Run reviewed dataset generation before training."""
     try:
-        action = ask_to_run(stage, 1, 1)
-        if action == "stop":
-            return 130
-        if action == "skip":
-            return 0
+        stages = build_linear_model2_stages(work_root)
         environment = os.environ.copy()
         environment["TOOLPATH_WORK_ROOT"] = str(work_root.resolve())
-        result = run_stage(stage, 1, 1, environment)
-        return 0 if result == "completed" else 1
+        for index, stage in enumerate(stages, 1):
+            action = ask_to_run(stage, index, len(stages))
+            if action == "stop":
+                return 130
+            if action == "skip":
+                return 0
+            if run_stage(stage, index, len(stages), environment) != "completed":
+                return 1
+        return 0
+    except (OSError, ValueError) as error:
+        print(error)
+        return 1
     except KeyboardInterrupt:
         print("\n사용자 요청으로 실행을 중단했습니다.")
         return 130
@@ -667,7 +694,7 @@ def choose_mode() -> str:
         print("  1. 전처리")
         print("  2. Model 1 학습 및 시각화")
         print("  3. 전처리 + Model 1")
-        print("  4. 최신 Model 2 통합 학습 (v06 확정 데이터)")
+        print("  4. 최신 Model 2 통합 학습 (현재 전처리 결과)")
         print("  Q. 종료")
         answer = input("선택: ").strip().lower()
         if answer in {"q", "quit", "exit", "종료"}:
@@ -708,7 +735,7 @@ def main() -> int:
         return 0
     if mode == "model2-linear":
         if args.dataset or args.runtime_root:
-            print("최신 Model 2는 v06 확정 작업번호 전체를 학습합니다. --dataset과 --runtime-root를 생략하세요.")
+            print("최신 Model 2는 현재 작업번호 전체를 학습합니다. --dataset과 --runtime-root를 생략하세요.")
             return 1
         return run_linear_model2_stage(work_root)
 

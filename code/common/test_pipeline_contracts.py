@@ -1088,25 +1088,31 @@ class PipelineFailureTests(unittest.TestCase):
 
 
 class PipelinePathTests(unittest.TestCase):
-    def test_linear_model2_mode_runs_once_using_reviewed_inputs(self):
-        """Keep standalone v06 training independent of raw work-order discovery."""
+    def test_linear_model2_mode_builds_current_inputs_before_training(self):
+        """Pass the current work orders and exact Model 2 datasets through menu 4."""
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             argv = ["pipeline", "--mode", "model2-linear", "--work-root", str(root)]
             with (
                 patch.object(sys, "argv", argv),
-                patch.object(PIPELINE, "discover_datasets") as discover,
+                patch.object(PIPELINE, "discover_datasets", return_value=["JOB_A", "JOB_B"]) as discover,
                 patch.object(PIPELINE, "choose_cv_mode") as choose_cv,
                 patch.object(PIPELINE, "ask_to_run", return_value="run"),
                 patch.object(PIPELINE, "run_stage", return_value="completed") as execute,
             ):
                 self.assertEqual(PIPELINE.main(), 0)
-            discover.assert_not_called()
+            discover.assert_called_once_with(root.resolve())
             choose_cv.assert_not_called()
-            execute.assert_called_once()
-            stage, _, _, environment = execute.call_args.args
+            self.assertEqual(execute.call_count, 2)
+            prepare, first, total, _ = execute.call_args_list[0].args
+            stage, second, _, environment = execute.call_args_list[1].args
+            self.assertEqual((first, second, total), (1, 2, 2))
+            self.assertEqual(prepare.script, root / "code/03_build/build_model2_training_dataset.py")
+            self.assertEqual(prepare.command[-3:], ["--work-orders", "JOB_A", "JOB_B"])
+            self.assertEqual(stage.command[-2:], [str(path) for path in prepare.outputs])
+            self.assertEqual(stage.inputs[:2], prepare.outputs)
+            self.assertFalse(any("target_tests" in str(path) for path in prepare.inputs + stage.inputs))
             self.assertEqual(stage.script, root / "code/05_model/model2/train_model2_linear_residual.py")
-            self.assertEqual({p.parent.name for p in stage.inputs}, {"feed_time_262", "blend_262"})
             self.assertEqual(
                 stage.outputs,
                 [root / ANALYSIS_DIR_NAME / "model2/models/linear_residual_262/run_N"],
@@ -1214,13 +1220,13 @@ class PipelinePathTests(unittest.TestCase):
 
             with patch.object(PIPELINE, "parse_args", return_value=args), patch.object(PIPELINE, "ask_to_run", return_value="run") as ask, patch.object(PIPELINE, "run_stage", side_effect=record_stage):
                 self.assertEqual(PIPELINE.main(), 0)
-            self.assertEqual(ask.call_count, 12)
+            self.assertEqual(ask.call_count, 13)
             parse_prompt = next(call.args[0] for call in ask.call_args_list if call.args[0].name == "NC 파일 파싱")
             self.assertEqual(len(parse_prompt.inputs), 4)
             self.assertEqual(len(parse_prompt.outputs), 4)
             self.assertEqual([item["TOOLPATH_DATASET"] for _, item in calls[:4]], datasets)
             self.assertEqual(len({name for name, _ in calls[:4]}), 1)
-            self.assertEqual(progress_numbers, [(process, 12) for process in range(1, 13) for _ in datasets])
+            self.assertEqual(progress_numbers, [(process, 13) for process in range(1, 14) for _ in datasets])
             for _, item in calls:
                 expected = next(paths.runtime_root for paths in paths_list if paths.dataset_name == item["TOOLPATH_DATASET"])
                 self.assertEqual(item["TOOLPATH_RUNTIME_BUNDLE"], str(expected))
@@ -1233,8 +1239,8 @@ class PipelinePathTests(unittest.TestCase):
 
             with patch.object(PIPELINE, "parse_args", return_value=args), patch.object(PIPELINE, "ask_to_run", side_effect=skip_parsing) as ask, patch.object(PIPELINE, "run_stage", side_effect=record_stage):
                 self.assertEqual(PIPELINE.main(), 0)
-            self.assertEqual(ask.call_count, 12)
-            self.assertEqual(len(calls), 44)
+            self.assertEqual(ask.call_count, 13)
+            self.assertEqual(len(calls), 48)
             self.assertNotIn("NC 파일 파싱", [name for name, _ in calls])
             self.assertEqual(sum(name == "NC 파싱 결과 검증" for name, _ in calls), len(datasets))
 

@@ -275,11 +275,19 @@ def build_reviewed_datasets(
     dataset: str | None = None,
     *,
     target_root: Path = TARGETS_ROOT,
+    work_orders: list[str] | None = None,
 ) -> None:
     """Join the NC inputs and independently stored targets for all selected work orders."""
-    sources = sorted(target_root.glob(f"{REVIEWED_TARGET_PREFIX}*.csv"))
-    if dataset:
-        sources = [path for path in sources if path.stem == f"{REVIEWED_TARGET_PREFIX}{dataset}"]
+    selected = work_orders if work_orders is not None else ([dataset] if dataset else None)
+    if selected is None:
+        sources = sorted(target_root.glob(f"{REVIEWED_TARGET_PREFIX}*.csv"))
+    else:
+        if len({job.casefold() for job in selected}) != len(selected):
+            raise ValueError("Duplicate work orders for Model 2 dataset generation")
+        sources = [target_root / f"{REVIEWED_TARGET_PREFIX}{job}.csv" for job in selected]
+        missing = [str(path) for path in sources if not path.is_file()]
+        if missing:
+            raise FileNotFoundError("Reviewed target CSVs missing: " + ", ".join(missing))
     if not sources:
         raise FileNotFoundError(f"No reviewed target CSVs for {dataset or 'any work order'} in {target_root}")
 
@@ -314,6 +322,7 @@ def main() -> None:
     dataset_args = parser.add_mutually_exclusive_group()
     dataset_args.add_argument("--dataset", help="Single work order ID.")
     dataset_args.add_argument("--datasets", type=Path, nargs="+", help="Exact Model 1 CSV inputs in comparison mode.")
+    dataset_args.add_argument("--work-orders", nargs="+", help="Exact work orders to build in reviewed-nc mode.")
     args = parser.parse_args()
 
     if args.mode == "reviewed-nc":
@@ -322,11 +331,14 @@ def main() -> None:
         analysis_root = args.analysis_root or TARGET_TESTS_ROOT / "v06"
         output_root = args.output_root or get_model_paths(analysis_root, "model2").root / "datasets_nc_engineered_262"
         build_reviewed_datasets(
-            analysis_root, output_root, args.dataset, target_root=args.target_root or TARGETS_ROOT
+            analysis_root, output_root, args.dataset, target_root=args.target_root or TARGETS_ROOT,
+            work_orders=args.work_orders,
         )
     else:
         if args.target_root is not None:
             parser.error("--target-root is only supported with --mode reviewed-nc")
+        if args.work_orders is not None:
+            parser.error("--work-orders is only supported with --mode reviewed-nc")
         analysis_root = args.analysis_root or ANALYSIS_BASE_ROOT
         output_root = args.output_root or get_model_paths(analysis_root, "model2").datasets_root
         build_all_datasets(analysis_root, output_root, args.dataset, model1_paths=args.datasets)

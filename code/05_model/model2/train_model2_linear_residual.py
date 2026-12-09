@@ -1,7 +1,7 @@
 # CMD
-# python -B "D:\toolpath\code\05_model\model2\train_model2_linear_residual.py"
+# python -B "D:\toolpath\code\common\run_toolpath_pipeline.py" --mode model2-linear
 
-"""v06 Model 2를 학습하고 실행 폴더에 성능·메타데이터 JSON을 저장한다."""
+"""현재 전처리 결과로 Model 2를 학습하고 실행 폴더에 성능과 설정을 저장한다."""
 
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ if str(CODE_ROOT) not in sys.path:
 
 from common import model2_training as training  # noqa: E402
 from common.model_runs import create_run_dir  # noqa: E402
+from common.paths import ANALYSIS_BASE_ROOT, get_model_paths  # noqa: E402
 from train_model1 import fit_preprocessor, transform_matrix  # noqa: E402
 
-OUTPUT_ROOT = training.linear_run_root_for(training.WORK_ROOT)
 MODEL_NAME = training.LINEAR_MODEL_NAME
 SIZE_FEATURES = ("motion_block_count", "total_move_distance")
 RAPID_WEIGHT = 0.5
@@ -102,7 +102,7 @@ def predict_model(model, matrix, feed, rapid):
 
 
 def evaluate(process_mode, features, matrix, metadata, actual, feed, rapid, splits, config):
-    """동일한 262건의 저장된 분할에서 검증 지표와 프로그램별 예측을 구한다."""
+    """현재 학습 데이터의 교차검증 지표와 프로그램별 예측을 구한다."""
     scores, estimates = [], []
     all_indices = np.arange(len(actual))
     for validation, folds in splits.items():
@@ -143,7 +143,7 @@ def evaluate(process_mode, features, matrix, metadata, actual, feed, rapid, spli
     return scores, estimates
 
 
-def write_performance_report(output, model, scores, work_orders, seed):
+def write_performance_report(output, model, scores, work_orders, config):
     """대표 검증 결과와 실제 학습 설정을 한 JSON 파일로 저장한다."""
     score = next(
         score for score in scores
@@ -165,14 +165,14 @@ def write_performance_report(output, model, scores, work_orders, seed):
             "time_unit": "minutes",
             "minimum_predicted_minutes": MINIMUM_PREDICTED_MINUTES,
             "training_data": {
-                "dataset_version": training.MODELS_ROOT.parents[1].name,
+                "dataset_version": Path(config["analysis_root"]).name,
                 "program_count": model["rows"],
                 "work_orders": sorted(work_orders),
             },
             "validation": {
                 "method": score["validation"],
                 "folds": score["folds"],
-                "random_state": seed,
+                "random_state": config["seed"],
             },
             "inputs": {
                 "include_process_feature": False,
@@ -221,17 +221,17 @@ def write_performance_report(output, model, scores, work_orders, seed):
 def main():
     """검증을 실행하고 전체 학습 모델과 지표·예측 CSV를 지정 폴더에 저장한다."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT, help="현재 NC 파싱 결과가 있는 analysis 폴더")
+    parser.add_argument("--datasets", type=Path, nargs="+", required=True, help="Model 2 학습용 CSV 경로 목록")
     parser.add_argument("--output", type=Path, help="새 결과 폴더 경로. 생략 시 run_N 아래 저장")
     args = parser.parse_args()
     output = args.output.resolve() if args.output else None
     if output is not None and output.exists():
         parser.error(f"이미 있는 경로입니다. --output으로 새 폴더를 지정하세요. {output}")
 
-    config, metadata, actual, feed, rapid, _, matrices = training.load_inputs()
-    if len(actual) != 262:
-        raise ValueError(f"Expected the v06 262-program dataset. Found {len(actual)} rows.")
-    fold_source = training.BLEND_FOLD_SOURCE
-    splits = training.baseline_folds(training.read_csv(fold_source), metadata, config, actual)
+    config, metadata, actual, feed, rapid, splits, matrices = training.load_pipeline_inputs(
+        args.datasets, args.analysis_root,
+    )
 
     scores, estimates, models = [], [], {}
     for mode, (features, matrix) in matrices.items():
@@ -244,7 +244,8 @@ def main():
         print(f"검증 완료 {mode}", flush=True)
 
     if output is None:
-        output = create_run_dir(OUTPUT_ROOT, "run")
+        models_root = get_model_paths(Path(config["analysis_root"]), "model2").models_root
+        output = create_run_dir(models_root / training.LINEAR_RUN_FOLDER, "run")
     else:
         output.mkdir(parents=True, exist_ok=False)
     training.write_csv(output / "metrics.csv", list(scores[0]), scores)
@@ -260,14 +261,14 @@ def main():
         "rapid_weight": RAPID_WEIGHT,
         "rapid_distance_scale_mm": training.RAPID_DISTANCE_SCALE_MM,
         "tree_criterion": CRITERION,
-        "fold_source": str(fold_source),
-        "feed_time_reference": str(training.FEED_TIME_REFERENCE),
+        "fold_source": "current_training_datasets",
+        "feed_time_cache": config["feed_time_cache"],
         "training_config": config,
         "features": {mode: names for mode, (names, _) in matrices.items()},
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     write_performance_report(
         output, models[PRIMARY_PROCESS_MODE], scores,
-        {row["work_order"] for row in metadata}, config["seed"],
+        {row["work_order"] for row in metadata}, config,
     )
     for score in scores:
         print(f"{score['process_mode']} {score['validation']} "

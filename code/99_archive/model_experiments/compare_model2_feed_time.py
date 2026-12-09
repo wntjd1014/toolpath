@@ -15,7 +15,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 from sklearn.ensemble import ExtraTreesRegressor
 
 
@@ -24,7 +23,7 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.paths import ANALYSIS_BASE_ROOT, TARGET_TESTS_ROOT, WORK_ROOT  # noqa: E402
-from common.model2_training import program_key, read_csv, write_csv  # noqa: E402
+from common.model2_training import aggregate_feed_time, program_key, read_csv, write_csv  # noqa: E402
 
 
 MODELS_ROOT = TARGET_TESTS_ROOT / "v06" / "model2" / "models"
@@ -65,38 +64,6 @@ def block_sources(work_orders):
                 raise ValueError(f"Duplicate parsed program: {key}")
             paths[key] = path
     return paths
-
-
-def aggregate_feed_time(source):
-    """Sum distance divided by applied feed for numeric-feed XYZ movement blocks."""
-    block_count = eligible_count = timed_count = 0
-    minutes = numeric_distance = 0.0
-    fields = ["move_distance", "move_distance_status", "feed_rate_effective"]
-    for chunk in pd.read_csv(source, encoding="utf-8-sig", usecols=fields, dtype=str, chunksize=150_000):
-        feed_text = chunk["feed_rate_effective"].str.strip()
-        feed = pd.to_numeric(feed_text, errors="coerce").to_numpy(dtype=float)
-        distance = pd.to_numeric(chunk["move_distance"], errors="coerce").to_numpy(dtype=float)
-        xyz = chunk["move_distance_status"].ne("rotary_only").to_numpy(dtype=bool)
-        rapid = feed_text.str.upper().eq("F MAX").to_numpy(dtype=bool)
-        distance_known = np.isfinite(distance)
-        feed_known = np.isfinite(feed)
-        eligible = xyz & ~rapid & (~distance_known | (distance > 0))
-        timed = eligible & distance_known & feed_known & (feed > 0)
-
-        block_count += len(chunk)
-        eligible_count += int(eligible.sum())
-        timed_count += int(timed.sum())
-        minutes += float((distance[timed] / feed[timed]).sum())
-        numeric_distance += float(distance[distance_known & feed_known].sum())
-
-    return {
-        TIME_FEATURE: minutes if timed_count else "",
-        "feed_time_coverage": timed_count / eligible_count if eligible_count else "",
-        "timed_block_count": timed_count,
-        "eligible_block_count": eligible_count,
-        "motion_block_count": block_count,
-        "numeric_feed_distance": numeric_distance,
-    }
 
 
 def load_feed_times(metadata, features, matrix):

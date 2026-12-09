@@ -1,15 +1,18 @@
-"""Load the reviewed Model 2 cohort, its saved folds, and shared scoring helpers."""
+"""Prepare Model 2 inputs and share scoring helpers with archived experiments."""
 
 from __future__ import annotations
 
 import csv
 import json
+import math
 import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
-from common.paths import ANALYSIS_DIR_NAME, WORK_ROOT, get_model_paths
+from common.paths import ANALYSIS_DIR_NAME, WORK_ROOT, get_model_paths, require_training_datasets
+from common.program_ids import normalize_program_id
 
 MODEL1_CODE = Path(__file__).resolve().parents[1] / "05_model" / "model1"
 if str(MODEL1_CODE) not in sys.path:
@@ -28,6 +31,32 @@ VALIDATION_MODES = ("kfold", "group-kfold")
 RAPID_DISTANCE_SCALE_MM = 100_000.0
 LINEAR_MODEL_NAME = "linear_residual_extra_trees"
 LINEAR_RUN_FOLDER = "linear_residual_262"
+PIPELINE_TARGET = "run_minutes_total"
+PIPELINE_FOLDS = 5
+PIPELINE_SEED = 42
+PIPELINE_FEATURES = (
+    "motion_block_count", "total_move_distance", "rapid_distance", "feed_distance",
+    "distance_unresolved_count", "fmax_count", "numeric_feed_count", "feed_change_count",
+    "a_axis_move_count", "c_axis_move_count", "a_axis_command_count", "c_axis_command_count",
+    "a_axis_unresolved_count", "c_axis_unresolved_count", "workpiece_frame_count",
+    "x_local_range_max", "y_local_range_max", "z_local_range_max",
+    "feed_mean", "feed_min", "feed_max", "distance_known_ratio",
+    "unique_numeric_feed_count", "feed_std", "fmax_ratio", "event_count", "tool_call_count",
+    "cycle_count", "machining_cycle_definition_count", "machining_cycle_call_count",
+    "cycle_203_call_count", "cycle_207_call_count", "cycle_depth_known_count", "cycle_depth_total",
+    "cycle_feed_known_count", "cycle_feed_mean", "dwell_seconds", "plane_count", "m_code_count",
+    "label_count", "call_label_count", "q_parameter_count", "spindle_mean", "spindle_min",
+    "spindle_max", "spindle_std", "spindle_observation_count", "header_feed", "header_z_feed",
+    "allowance", "parse_unknown_count", "feed_transition_ratio", "fmax_distance_ratio",
+    "short_move_count", "short_move_ratio", "direction_change_count", "direction_change_ratio",
+    "high_feed_distance_ratio", "distance_per_tool", "distance_per_command", "command_density",
+    "spindle_feed_ratio", "spindle_feed_interaction",
+)
+FEED_CACHE_FIELDS = [
+    "work_order", "program_id", TIME_FEATURE, "feed_time_coverage", "timed_block_count",
+    "eligible_block_count", "motion_block_count", "numeric_feed_distance", "source_path",
+    "source_size_bytes", "source_mtime_ns",
+]
 
 
 def models_root_for(work_root):
@@ -40,9 +69,13 @@ def linear_run_root_for(work_root: Path) -> Path:
     return get_model_paths(work_root / ANALYSIS_DIR_NAME, "model2").models_root / LINEAR_RUN_FOLDER
 
 
+def reviewed_model2_root(analysis_root: Path) -> Path:
+    """Return the Model 2 inputs separated from the archived comparison datasets."""
+    return get_model_paths(analysis_root, "model2").datasets_root / "reviewed_nc"
+
+
 MODELS_ROOT = models_root_for(WORK_ROOT)
 FEED_TIME_REFERENCE = MODELS_ROOT / "feed_time_262"
-BLEND_FOLD_SOURCE = MODELS_ROOT / "blend_262" / "cv_predictions.csv"
 
 
 def read_csv(path):
@@ -82,10 +115,140 @@ def read_program_index(path, variant=None):
 
 def cached_feed_time_minutes(row):
     """Use zero as the numeric-feed component when no blocks could be timed."""
-    raw = row[TIME_FEATURE].strip()
-    if not raw and row["timed_block_count"] == "0":
+    raw = str(row[TIME_FEATURE]).strip()
+    if not raw and int(row["timed_block_count"]) == 0:
         return 0.0
     return float(raw)
+
+
+def parsed_block_sources(analysis_root: Path, work_orders):
+    """Index the current parsed movement CSVs by work order and NC path."""
+    sources = {}
+    for work_order in sorted(work_orders):
+        parsed = analysis_root / work_order / "nc data"
+        for path in parsed.rglob("*_nc_blocks.csv"):
+            program = path.name.removesuffix("_nc_blocks.csv")
+            if path.parent.name.casefold() != Path(program).stem.casefold():
+                continue
+            program_id = (path.parent.parent.relative_to(parsed) / program).as_posix()
+            key = work_order.upper(), normalize_program_id(program_id)
+            if key in sources:
+                raise ValueError(f"Duplicate parsed program: {key}")
+            sources[key] = path
+    return sources
+
+
+def aggregate_feed_time(source):
+    """Sum distance divided by applied feed for numeric-feed XYZ movement blocks."""
+    block_count = eligible_count = timed_count = 0
+    minutes = numeric_distance = 0.0
+    fields = ["move_distance", "move_distance_status", "feed_rate_effective"]
+    for chunk in pd.read_csv(source, encoding="utf-8-sig", usecols=fields, dtype=str, chunksize=150_000):
+        feed_text = chunk["feed_rate_effective"].str.strip()
+        feed = pd.to_numeric(feed_text, errors="coerce").to_numpy(dtype=float)
+        distance = pd.to_numeric(chunk["move_distance"], errors="coerce").to_numpy(dtype=float)
+        xyz = chunk["move_distance_status"].ne("rotary_only").to_numpy(dtype=bool)
+        rapid = feed_text.str.upper().eq("F MAX").to_numpy(dtype=bool)
+        distance_known = np.isfinite(distance)
+        feed_known = np.isfinite(feed)
+        eligible = xyz & ~rapid & (~distance_known | (distance > 0))
+        timed = eligible & distance_known & feed_known & (feed > 0)
+
+        block_count += len(chunk)
+        eligible_count += int(eligible.sum())
+        timed_count += int(timed.sum())
+        minutes += float((distance[timed] / feed[timed]).sum())
+        numeric_distance += float(distance[distance_known & feed_known].sum())
+
+    return {
+        TIME_FEATURE: minutes if timed_count else "",
+        "feed_time_coverage": timed_count / eligible_count if eligible_count else "",
+        "timed_block_count": timed_count,
+        "eligible_block_count": eligible_count,
+        "motion_block_count": block_count,
+        "numeric_feed_distance": numeric_distance,
+    }
+
+
+def load_pipeline_feed_times(analysis_root, cache_path, keys, block_counts, feed_distances):
+    """Reuse current NC calculations and confirm their block counts and distances."""
+    sources = parsed_block_sources(analysis_root, {job for job, _ in keys})
+    missing = set(keys) - sources.keys()
+    if missing:
+        raise FileNotFoundError(f"Missing parsed NC blocks: {sorted(missing)}")
+    cache = read_program_index(cache_path) if cache_path.is_file() else {}
+    feed_times = []
+    updated = 0
+    for index, (key, block_count, feed_distance) in enumerate(zip(keys, block_counts, feed_distances, strict=True), 1):
+        source = sources[key]
+        info = source.stat()
+        stamp = {"source_path": str(source), "source_size_bytes": info.st_size, "source_mtime_ns": info.st_mtime_ns}
+        entry = cache.get(key)
+        if entry is None or any(str(entry.get(field)) != str(value) for field, value in stamp.items()):
+            entry = {"work_order": key[0], "program_id": key[1], **aggregate_feed_time(source), **stamp}
+            current = source.stat()
+            if (current.st_size, current.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
+                raise RuntimeError(f"Parsed file changed during feed-time calculation: {source}")
+            cache[key] = entry
+            updated += 1
+        if int(entry["motion_block_count"]) != block_count or (
+            feed_distance is not None
+            and not math.isclose(float(entry["numeric_feed_distance"]), feed_distance, rel_tol=1e-8, abs_tol=1e-6)
+        ):
+            raise ValueError(f"Parsed blocks disagree with training features: {key}")
+        minutes = cached_feed_time_minutes(entry)
+        if not math.isfinite(minutes) or minutes < 0:
+            raise ValueError(f"Invalid feed time: {key}")
+        feed_times.append(minutes)
+        if index % 10 == 0 or index == len(keys):
+            print(f"feed_time={index}/{len(keys)} calculated={updated}", flush=True)
+    if updated:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        write_csv(cache_path, FEED_CACHE_FIELDS, (cache[key] for key in sorted(cache)))
+    return np.asarray(feed_times)
+
+
+def load_pipeline_inputs(datasets, analysis_root):
+    """Build the current cohort's fixed feature set, feed time, and five-fold split."""
+    analysis_root = Path(analysis_root).resolve()
+    datasets = require_training_datasets(datasets)
+    fields, rows = load_training_datasets(datasets, PIPELINE_TARGET)
+    source_features, source_matrix, targets, metadata = build_feature_matrix(rows, fields, PIPELINE_TARGET, True)
+    actual = np.asarray(targets, dtype=float)
+    if len(actual) != len(rows) or len(actual) < 2 or not np.all(np.isfinite(actual) & (actual > 0)):
+        raise ValueError("Model 2 requires at least two rows and positive finite targets for every row")
+    columns = {name: i for i, name in enumerate(source_features)}
+    missing = set(PIPELINE_FEATURES) - columns.keys()
+    if missing:
+        raise ValueError(f"Missing Model 2 features: {sorted(missing)}")
+    keys = [(row["work_order"].strip().upper(), normalize_program_id(row["program_id"])) for row in metadata]
+    if len(keys) != len(set(keys)) or any(not job or not program_id for job, program_id in keys):
+        raise ValueError("Model 2 requires unique work_order/program_id pairs")
+    size_features = ("motion_block_count", "total_move_distance", "rapid_distance")
+    size = np.asarray([[row[columns[name]] for name in size_features] for row in source_matrix], dtype=float)
+    if not np.all(np.isfinite(size) & (size >= 0)):
+        raise ValueError("Model 2 requires finite, nonnegative block counts, move distances and rapid distances")
+    cache_path = reviewed_model2_root(analysis_root) / "feed_time_features.csv"
+    feed = load_pipeline_feed_times(
+        analysis_root, cache_path, keys, size[:, 0], [row[columns["feed_distance"]] for row in source_matrix],
+    )
+    process_features = [name for name in source_features if name.startswith("process_folder=")]
+    matrices = {}
+    for mode, extra in (("without_process", []), ("with_process", process_features)):
+        names = [*PIPELINE_FEATURES, *extra]
+        indices = [columns[name] for name in names]
+        matrices[mode] = (
+            [*names, TIME_FEATURE],
+            [[row[i] for i in indices] + [float(minutes)] for row, minutes in zip(source_matrix, feed)],
+        )
+    splits = {"kfold": make_validation_folds(metadata, PIPELINE_FOLDS, PIPELINE_SEED, "kfold")}
+    config = {
+        "datasets": [str(path) for path in datasets], "analysis_root": str(analysis_root),
+        "feed_time_cache": str(cache_path), "target_column": PIPELINE_TARGET, "rows": len(actual),
+        "cv_mode": "kfold", "folds": len(splits["kfold"]), "seed": PIPELINE_SEED,
+        "n_estimators": 300, "min_samples_leaf": 2, "missing_feature_policy": "median",
+    }
+    return config, metadata, actual, feed, size[:, 2], splits, matrices
 
 
 def score_row(name, actual, predicted, n_features, n_folds):
