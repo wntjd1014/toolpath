@@ -209,7 +209,7 @@ def load_pipeline_feed_times(analysis_root, cache_path, keys, block_counts, feed
 
 
 def load_pipeline_inputs(datasets, analysis_root):
-    """Build the current cohort's fixed feature set, feed time, and five-fold split."""
+    """Build current Model 2 inputs and both row- and work-order-based folds."""
     analysis_root = Path(analysis_root).resolve()
     datasets = require_training_datasets(datasets)
     fields, rows = load_training_datasets(datasets, PIPELINE_TARGET)
@@ -242,10 +242,17 @@ def load_pipeline_inputs(datasets, analysis_root):
             [[row[i] for i in indices] + [float(minutes)] for row, minutes in zip(source_matrix, feed)],
         )
     splits = {"kfold": make_validation_folds(metadata, PIPELINE_FOLDS, PIPELINE_SEED, "kfold")}
+    work_orders = {job for job, _ in keys}
+    if len(work_orders) > 1:
+        grouped_metadata = [{**row, "work_order": job} for row, (job, _) in zip(metadata, keys, strict=True)]
+        splits["group-kfold"] = make_validation_folds(grouped_metadata, PIPELINE_FOLDS, PIPELINE_SEED, "group-kfold")
+    else:
+        print("GroupKFold 생략: 작업번호가 2개 이상 필요합니다.", flush=True)
     config = {
         "datasets": [str(path) for path in datasets], "analysis_root": str(analysis_root),
         "feed_time_cache": str(cache_path), "target_column": PIPELINE_TARGET, "rows": len(actual),
         "cv_mode": "kfold", "folds": len(splits["kfold"]), "seed": PIPELINE_SEED,
+        "validation_folds": {mode: len(folds) for mode, folds in splits.items()},
         "n_estimators": 300, "min_samples_leaf": 2, "missing_feature_policy": "median",
     }
     return config, metadata, actual, feed, size[:, 2], splits, matrices

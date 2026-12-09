@@ -514,6 +514,37 @@ class TelemetryMatchingTests(unittest.TestCase):
 
 
 class CrossValidationTests(unittest.TestCase):
+    def test_model2_pipeline_runs_both_validations_on_the_same_programs(self):
+        """Keep every work order together in the grouped validation folds."""
+        from common import model2_training as training
+
+        datasets = [Path("model1_training_JOB_A.csv"), Path("model1_training_JOB_B.csv")]
+        fields = [*training.PIPELINE_FEATURES, "program_id", "process_folder", training.PIPELINE_TARGET]
+        rows = [
+            {
+                **dict.fromkeys(training.PIPELINE_FEATURES, "1"),
+                "program_id": f"P/A{index}.H",
+                "process_folder": "P",
+                training.PIPELINE_TARGET: "2",
+                "_work_order": job,
+            }
+            for index, job in enumerate(("JOB_A", "job_a", "JOB_A", "JOB_B", "JOB_B", "JOB_B"))
+        ]
+        with (
+            patch.object(training, "require_training_datasets", return_value=datasets),
+            patch.object(training, "load_training_datasets", return_value=(fields, rows)),
+            patch.object(training, "load_pipeline_feed_times", return_value=[1.0] * len(rows)),
+        ):
+            config, metadata, _, _, _, splits, _ = training.load_pipeline_inputs(datasets, Path("analysis"))
+
+        self.assertEqual(config["validation_folds"], {"kfold": 5, "group-kfold": 2})
+        groups = []
+        for folds in splits.values():
+            self.assertEqual(sorted(index for fold in folds for index in fold), list(range(len(rows))))
+        for fold in splits["group-kfold"]:
+            groups.append({metadata[index]["work_order"].upper() for index in fold})
+        self.assertCountEqual(groups, [{"JOB_A"}, {"JOB_B"}])
+
     def test_model1_explicit_training_paths_ignore_backup_and_require_selected_files(self):
         """Use only the CSV files named by the integrated training command."""
         with tempfile.TemporaryDirectory() as temp:
