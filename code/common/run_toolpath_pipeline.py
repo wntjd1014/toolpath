@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import runpy
 import stat
 import subprocess
 import sys
@@ -82,8 +81,6 @@ class Stage:
     also_in_model_mode: bool = False
     output_members: tuple[Path, ...] = ()
     require_new_output: bool = False
-    reuse_existing_outputs: bool = False
-    target_review_source: Path | None = None
 
 
 def discover_datasets(work_root: Path) -> list[str]:
@@ -149,7 +146,6 @@ def build_stages(
     cycle_target = preprocessing_root / "program_cycle_target.csv"
     reviewed_target = paths.reviewed_target_path
     target_review = reviewed_target.parent / "review" / f"target_review_{dataset}.csv"
-    saved_review = target_review if target_review.is_file() else None
     cycle_target_audit = preprocessing_root / "program_cycle_target_audit.csv"
     features = features_root / f"program_features_{dataset}.csv"
     training = datasets_root / f"model1_training_{dataset}.csv"
@@ -243,14 +239,11 @@ def build_stages(
                 str(target_review.parent),
                 "--target-output-dir",
                 str(reviewed_target.parent),
+                "--overwrite",
             ],
-            [saved_review] if saved_review is not None else [
-                cycle_details, cycle_events, runtime_csv / "runtime_samples.csv", nc_root,
-            ],
-            [reviewed_target],
+            [cycle_details, cycle_events, runtime_csv / "runtime_samples.csv", nc_root],
+            [reviewed_target, target_review],
             required=True,
-            reuse_existing_outputs=True,
-            target_review_source=saved_review,
         ),
         Stage(
             "NC 파일 파싱",
@@ -586,16 +579,6 @@ def outputs_complete(snapshot: dict) -> bool:
     )
 
 
-def publish_saved_target_review(script: Path, source: Path, output: Path) -> None:
-    """Publish the selected rows from an existing review using the target code's converter."""
-    converter = runpy.run_path(str(script))
-    work_order = source.stem.removeprefix(converter["REVIEW_PREFIX"])
-    targets = converter["read_selected_targets"](source, work_order)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    converter["write_targets"](output, targets, overwrite=False)
-    print(f"  기존 검토 CSV에서 확정 Target {len(targets)}개 생성: {output}")
-
-
 def run_stage(stage: Stage, index: int, total: int, environment: dict[str, str]) -> str:
     """Execute one approved work-order stage and verify its declared outputs."""
     if not stage.script.is_file():
@@ -603,10 +586,6 @@ def run_stage(stage: Stage, index: int, total: int, environment: dict[str, str])
         return "failed"
 
     before = output_snapshot(stage)
-    if stage.reuse_existing_outputs and outputs_complete(before):
-        print(f"  기존 산출물 재사용: {', '.join(str(path) for path in stage.outputs)}")
-        return "skipped"
-
     missing = missing_paths(stage.inputs)
     if missing:
         print("  오류: 입력 경로가 없습니다:")
@@ -616,18 +595,11 @@ def run_stage(stage: Stage, index: int, total: int, environment: dict[str, str])
 
     started = time.perf_counter()
     print("  실행 시작")
-    if stage.target_review_source is not None:
-        try:
-            publish_saved_target_review(stage.script, stage.target_review_source, stage.outputs[0])
-        except (OSError, ValueError) as error:
-            print(f"  실패: {error}")
-            return "failed"
-    else:
-        result = subprocess.run(stage.command, cwd=CODE_ROOT.parent, env=environment)
-        if result.returncode != 0:
-            elapsed = time.perf_counter() - started
-            print(f"  실패: return code={result.returncode}, 경과={elapsed:.1f}초")
-            return "failed"
+    result = subprocess.run(stage.command, cwd=CODE_ROOT.parent, env=environment)
+    if result.returncode != 0:
+        elapsed = time.perf_counter() - started
+        print(f"  실패: return code={result.returncode}, 경과={elapsed:.1f}초")
+        return "failed"
     elapsed = time.perf_counter() - started
     after = output_snapshot(stage)
     updated = set(updated_outputs(stage, before, after))

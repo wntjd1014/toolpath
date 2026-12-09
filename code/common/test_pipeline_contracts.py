@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -51,6 +52,7 @@ PREPROCESSING_VALIDATION = load_module("test_validate_preprocessing_data", "02_v
 PARSE_VALIDATION = load_module("test_validate_nc_parsing", "02_validate/validate_nc_parsing.py")
 CYCLE_DETECTION = load_module("test_detect_program_cycles", "02_validate/detect_program_cycles.py")
 CYCLE_TARGET = load_module("test_build_cycle_target", "03_build/build_cycle_target.py")
+TARGET_REVIEW = load_module("test_build_automatic_target_review", "03_build/build_automatic_target_review.py")
 
 
 def write_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
@@ -684,6 +686,19 @@ class CrossValidationTests(unittest.TestCase):
 
 
 class TargetAggregationTests(unittest.TestCase):
+    def test_target_publication_keeps_previous_files_if_replacement_fails(self):
+        """Restore the earlier review if its paired target cannot be replaced."""
+        with tempfile.TemporaryDirectory() as temp:
+            review = Path(temp) / "review.csv"
+            target = Path(temp) / "target.csv"
+            review.write_bytes(b"previous review")
+            target.write_bytes(b"previous target")
+            with patch.object(TARGET_REVIEW, "write_targets", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    TARGET_REVIEW.publish_batches([(review, [], target, [])], overwrite=True)
+            self.assertEqual(review.read_bytes(), b"previous review")
+            self.assertEqual(target.read_bytes(), b"previous target")
+
     def test_archive_keeps_unresolved_rows_separate(self):
         """Do not absorb unresolved executions merely because one process was found."""
         row = {"program_file": "A.H", "program_name": "A.H"}
@@ -1298,6 +1313,44 @@ class PipelinePathTests(unittest.TestCase):
             runtime_json_root=runtime_root / "json",
             raw_nc_root=data_root / "nc data",
         )
+
+    def test_target_stage_rebuilds_both_files_using_original_nc_path(self):
+        """Replace target and review from a cycle whose ID uses a different case."""
+        with tempfile.TemporaryDirectory() as temp:
+            paths = self.make_paths(Path(temp))
+            nc_file = paths.nc_root / "Finish" / "A.H"
+            nc_file.parent.mkdir(parents=True)
+            nc_file.write_bytes(b"0 BEGIN PGM A MM\n10 L X1 F100\n11 END PGM A MM\n")
+            self.assertEqual(TARGET_REVIEW.index_nc_files(paths.nc_root)["finish/a.h"].name, "A.H")
+
+            stage = next(stage for stage in PIPELINE.build_stages(paths) if stage.name == "확정 Target 생성")
+            cycles, events, runtime, _ = stage.inputs
+            target, review = stage.outputs
+            write_csv(events, ["work_order", "program_id", "cycle_no", "exclusion_reason",
+                               "excluded_from_target", "segment_run_seconds"], [])
+            write_csv(runtime, ["id", "epoch", "program_name", "program_line", "run_seconds_inc", "delta_seconds",
+                                "feed_actual", "tool_no", "machine_id", "state"], [])
+            cycle = {
+                "work_order": "JOB", "program_id": "Finish/a.H", "program_file": "a.H", "process_folder": "Finish",
+                "cycle_no": 1, "run_seconds": 60, "start_line": 0, "last_line": 10, "max_line": 10,
+                "nc_last_line": 10, "mapping_method": "unique", "body_start_label": 1, "body_start_method": "test",
+                "start_epoch": 0, "end_epoch": 120,
+            }
+            _, audit = CYCLE_TARGET.evaluate_cycles([{**cycle, "nc_last_line": ""}], paths.nc_root)
+            self.assertEqual(audit[0]["nc_last_line"], 10)
+            script = CODE_ROOT / "03_build" / stage.script.name
+            stage = replace(stage, script=script, command=[stage.command[0], str(script), *stage.command[2:]])
+            environment = {**os.environ, "TOOLPATH_DATASET": "JOB", "TOOLPATH_RUNTIME_BUNDLE": str(paths.runtime_root),
+                           "PYTHONDONTWRITEBYTECODE": "1"}
+            for seconds in (60, 120):
+                write_csv(cycles, list(cycle), [{**cycle, "run_seconds": seconds}])
+                self.assertEqual(PIPELINE.run_stage(stage, 1, 1, environment), "completed")
+                with target.open(encoding="utf-8-sig", newline="") as stream:
+                    row = next(csv.DictReader(stream))
+                    self.assertEqual((row["program_id"], float(row["run_minutes_total"])), ("Finish/a.H", seconds / 60))
+                with review.open(encoding="utf-8-sig", newline="") as stream:
+                    row = next(csv.DictReader(stream))
+                    self.assertEqual((row["status"], int(row["target_run_seconds"])), ("selected", seconds))
 
     def test_standard_pipeline_and_progress_exclude_acceleration(self):
         """Keep Model 1 and NC-derived stages independent of acceleration data."""

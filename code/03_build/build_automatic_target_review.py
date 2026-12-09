@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 import csv
 from dataclasses import dataclass
 from itertools import pairwise
@@ -21,8 +22,9 @@ import mmap
 from pathlib import Path
 import re
 import runpy
+from shutil import copy2
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import NamedTuple
 
 
@@ -31,6 +33,7 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.paths import ANALYSIS_DIR_NAME, WORK_ROOT  # noqa: E402
+from common.program_ids import index_nc_files, normalize_program_id  # noqa: E402
 
 
 REVIEW_FIELDS = ("work_order", "program_id", "status", "selected_cycles", "selection_method",
@@ -434,15 +437,18 @@ def short_exception(row, samples, nc):
             and any(body <= s.line < nc.last_cut and s.seconds > 0 for s in samples))
 
 
-def review_program(job, rows, indexed, nc_root, ratio, *, terminal_returns=None):
+def review_program(job, rows, indexed, nc_files, ratio, *, terminal_returns=None):
     """Apply the five review judgments to one mapped program's saved segments."""
     key = rows[0]["program_id"]
     result = dict.fromkeys(REVIEW_FIELDS, "")
     result.update(work_order=job, program_id=key, status="excluded")
     if not rows[0]["process_folder"]:
         return dict(result, reason="공정 매핑 미확정")
-    path = nc_root / key
-    if not path.is_file():
+    lookup_key = normalize_program_id(key)
+    path = nc_files.get(lookup_key)
+    if path is None:
+        if lookup_key in nc_files:
+            return dict(result, reason="대소문자를 무시하면 원본 NC 경로가 중복됨")
         return dict(result, reason="원본 NC 파일 확인 필요")
     nc = read_nc_end(path)
     rows = sorted(rows, key=lambda row: int(row["cycle_no"]))
@@ -626,14 +632,36 @@ def write_csv(path, rows, fields, *, overwrite=False):
             temporary.unlink(missing_ok=True)
 
 
-def write_review(path, rows):
-    """Publish a review CSV at a new path."""
-    write_csv(path, rows, REVIEW_FIELDS)
+def write_review(path, rows, *, overwrite=False):
+    """Publish the review CSV, replacing its previous version when requested."""
+    write_csv(path, rows, REVIEW_FIELDS, overwrite=overwrite)
 
 
 def write_targets(path, rows, *, overwrite=True):
     """Publish a training target CSV in the Model 1 input format."""
     write_csv(path, rows, TARGET_FIELDS, overwrite=overwrite)
+
+
+def publish_batches(batches, *, overwrite):
+    """Publish both CSVs and restore any earlier output if publication fails."""
+    published = []
+    with ExitStack() as backups:
+        try:
+            for review_path, review_rows, target_path, targets in batches:
+                for path, rows, write in ((review_path, review_rows, write_review), (target_path, targets, write_targets)):
+                    backup = None
+                    if overwrite and path.is_file():
+                        backup = Path(backups.enter_context(TemporaryDirectory(dir=path.parent))) / path.name
+                        copy2(path, backup)
+                    write(path, rows, overwrite=overwrite)
+                    published.append((path, backup))
+        except (OSError, KeyboardInterrupt):
+            for path, backup in reversed(published):
+                if backup is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    backup.replace(path)
+            raise
 
 
 def main():
@@ -645,6 +673,7 @@ def main():
     parser.add_argument("--target-output-dir", type=Path, help="Training target directory. Defaults to targets beside the review directory.")
     parser.add_argument("--work-order", help="Process one work order; omit to process all available work orders.")
     parser.add_argument("--search-ratio", type=float, default=10.0, help="Minimum search/cutting block-rate ratio.")
+    parser.add_argument("--overwrite", action="store_true", help="Rebuild and replace existing review and target CSVs.")
     args = parser.parse_args()
     if not math.isfinite(args.search_ratio) or args.search_ratio <= 0:
         parser.error("--search-ratio는 양의 유한수여야 합니다.")
@@ -660,7 +689,7 @@ def main():
     outputs = [(review_dir / f"{REVIEW_PREFIX}{path.parents[1].name}.csv",
                 target_dir / f"{TARGET_PREFIX}{path.parents[1].name}.csv") for path in inputs]
     existing = next((path for pair in outputs for path in pair if path.exists()), None)
-    if existing is not None:
+    if existing is not None and not args.overwrite:
         parser.error(f"기존 CSV가 있습니다. 새 출력 폴더를 지정하세요: {existing}")
     baseline = runpy.run_path(str(CODE_ROOT / "03_build" / "build_cycle_target.py"))
     batches = []
@@ -672,7 +701,8 @@ def main():
             groups[row["program_id"].casefold()].append(row)
         terminal_returns = read_terminal_returns(path.with_name("program_cycle_events.csv"), job)
         indexed = read_runtime(sources.runtime_csv_root / "runtime_samples.csv", groups)
-        rows = [review_program(job, group, indexed, sources.nc_root, args.search_ratio, terminal_returns=terminal_returns)
+        nc_files = index_nc_files(sources.nc_root)
+        rows = [review_program(job, group, indexed, nc_files, args.search_ratio, terminal_returns=terminal_returns)
                 for group in groups.values()]
         targets = convert_review_rows(rows, job, review_path.name)
         batches.append((review_path, rows, target_path, targets))
@@ -680,17 +710,7 @@ def main():
 
     review_dir.mkdir(parents=True, exist_ok=True)
     target_dir.mkdir(parents=True, exist_ok=True)
-    published = []
-    try:
-        for review_path, rows, target_path, targets in batches:
-            write_review(review_path, rows)
-            published.append(review_path)
-            write_targets(target_path, targets, overwrite=False)
-            published.append(target_path)
-    except (OSError, KeyboardInterrupt):
-        for path in reversed(published):
-            path.unlink(missing_ok=True)
-        raise
+    publish_batches(batches, overwrite=args.overwrite)
     print(f"검토 CSV: {review_dir}\n학습용 타깃 CSV: {target_dir}", flush=True)
 
 

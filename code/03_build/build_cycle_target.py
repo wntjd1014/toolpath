@@ -25,6 +25,7 @@ if str(CODE_ROOT) not in sys.path:
 
 from common.paths import WORK_ROOT, get_dataset_paths  # noqa: E402
 from common.nc_body import body_span_ratio  # noqa: E402
+from common.program_ids import index_nc_files, normalize_program_id  # noqa: E402
 
 
 MIN_LINE_COVERAGE = 0.95
@@ -68,10 +69,9 @@ def read_cycles(path: Path) -> list[dict[str, str]]:
         return list(reader)
 
 
-def read_nc_last_line(nc_root: Path, program_id: str) -> int | None:
-    """Return the final command label number from one normalized NC file."""
-    path = nc_root / program_id
-    if not path.is_file():
+def read_nc_last_line(path: Path | None) -> int | None:
+    """Return the final command label from a matched original NC file."""
+    if path is None:
         return None
 
     last_line = None
@@ -94,11 +94,14 @@ def evaluate_cycles(
 
     target_rows: list[dict[str, object]] = []
     audit_rows: list[dict[str, object]] = []
+    nc_files = None
     for program_key in sorted(grouped):
         cycles = grouped[program_key]
-        nc_last_line = int(number(cycles[0].get("nc_last_line"))) or read_nc_last_line(
-            nc_root, str(cycles[0].get("program_id") or "")
-        )
+        nc_last_line = int(number(cycles[0].get("nc_last_line")))
+        if not nc_last_line:
+            if nc_files is None:
+                nc_files = index_nc_files(nc_root)
+            nc_last_line = read_nc_last_line(nc_files.get(normalize_program_id(cycles[0]["program_id"])))
         evaluated = []
         for row in cycles:
             run_seconds = number(row.get("run_seconds"))
