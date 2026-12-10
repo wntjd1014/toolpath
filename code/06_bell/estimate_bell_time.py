@@ -20,6 +20,7 @@ import math
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 
 ANALYSIS_ROOT = Path(__file__).resolve().parents[2] / "analysis"
@@ -514,8 +515,26 @@ def publish_estimate(stage, parent):
         return run
 
 
+def format_duration(seconds):
+    """경과 시간과 예상 남은 시간을 시:분:초로 표시한다."""
+    hours, remainder = divmod(int(seconds + 0.5), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def program_weight(program):
+    """파싱 CSV 크기를 계산량의 근사치로 사용한다."""
+    if program is None:
+        return 0
+    try:
+        return max(1, program[1].stat().st_size)
+    except OSError:
+        return 1
+
+
 def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids, *, write_block_details=False):
     """작업번호의 프로그램 비교표와 작업번호·공정 통계를 생성한다."""
+    started = perf_counter()
     programs = find_programs(analysis_root / work_order / "nc data")
     target_path = analysis_root / "targets" / f"reviewed_program_target_{work_order}.csv"
     targets = read_targets(target_path, work_order)
@@ -524,17 +543,35 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
         if unknown := selected_ids - keys:
             raise ValueError(f"파싱·실측 목록에 없는 프로그램: {', '.join(sorted(unknown))}")
         keys = selected_ids
+    ordered_keys = sorted(keys)
+    weights = {key: program_weight(programs.get(key)) for key in ordered_keys}
+    remaining_weight = sum(weights.values())
+    completed_weight = 0
+    calculation_seconds = 0.0
     parent = output_root / work_order
     parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=parent) as tmp:
         stage = Path(tmp) / "result"
         stage.mkdir()
         rows = []
-        for i, key in enumerate(sorted(keys), start=1):
-            print(f"[{work_order}] {i}/{len(keys)} {key}", flush=True)
+        for i, key in enumerate(ordered_keys, start=1):
+            now = perf_counter()
+            elapsed = format_duration(now - started)
+            eta = "산정 중"
+            if not remaining_weight:
+                eta = format_duration(0)
+            elif completed_weight:
+                eta = format_duration(calculation_seconds * remaining_weight / completed_weight)
+            print(f"[{work_order}] {i}/{len(keys)} {key} | 경과 {elapsed} | 예상 남은 시간 {eta}", flush=True)
             program = programs.get(key)
             blocks_out = stage / "block_details" / f"{program[0]}_bell_blocks.csv" if write_block_details and program else None
-            rows.append(program_comparison(work_order, key, program, targets.get(key), tolerance, blocks_out))
+            row = program_comparison(work_order, key, program, targets.get(key), tolerance, blocks_out)
+            rows.append(row)
+            weight = weights[key]
+            remaining_weight -= weight
+            if row["bell_xyz_minutes"] is not None:
+                calculation_seconds += perf_counter() - now
+                completed_weight += weight
 
         groups = defaultdict(list)
         for row in rows:
@@ -546,7 +583,9 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
         write_rows(stage / "program_comparison.csv", rows, COMPARISON_FIELDS)
         write_rows(stage / "bell_statistics.csv", stats, STATISTICS_FIELDS)
         destination = publish_estimate(stage, parent)
-    print(f"[{work_order}] compared={stats[0]['compared_count']}/{len(rows)} -> {destination}")
+    elapsed = format_duration(perf_counter() - started)
+    print(f"[{work_order}] compared={stats[0]['compared_count']}/{len(rows)} | "
+          f"경과 {elapsed} | 예상 남은 시간 00:00:00 -> {destination}", flush=True)
     return destination
 
 
