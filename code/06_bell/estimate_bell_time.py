@@ -1,10 +1,10 @@
 r"""기존 NC 파싱 결과에서 작업번호별 XYZ 이동시간을 추정하고 실측과 비교한다.
 
-작업번호 전체: python "D:\toolpath\code\06_bell\estimate_bell_time.py" --work-order 26M2270D_F03
+작업번호 전체: python code/06_bell/estimate_bell_time.py --work-order 26M2270D_F03
 여러 작업번호: --work-order 뒤에 작업번호를 공백으로 구분해 입력
 명령별 예측시간도 저장: --work-order에 --write-block-details 추가
 일부 프로그램만 검증: --program-id "3축정삭/SS44.H" 추가
-출력: 프로젝트의 analysis\bell_test\<작업번호>\<실행번호> 아래에 비교·통계 CSV 저장
+출력: 프로젝트의 analysis/bell_test/<작업번호>/run_###/estimate 아래에 비교·통계 CSV 저장
 기존 단일 파일 실행: --blocks에 *_nc_blocks.csv 지정. --blocks-out으로 상세 출력 가능.
 """
 
@@ -14,7 +14,6 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 from dataclasses import dataclass, field
-from datetime import datetime
 from functools import partial
 import json
 import math
@@ -486,6 +485,28 @@ def write_rows(path, rows, fields):
                              for key, value in values.items()})
 
 
+def publish_estimate(stage, parent):
+    """작업번호 내 다음 실행 번호를 확보한 뒤 계산 결과를 게시한다."""
+    numbers = (
+        int(match[1]) for path in parent.iterdir()
+        if (match := re.fullmatch(r"run_([0-9]+)", path.name))
+    )
+    number = max(numbers, default=0) + 1
+    while True:
+        run = parent / f"run_{number:03d}"
+        try:
+            run.mkdir()
+        except FileExistsError:
+            number += 1
+            continue
+        try:
+            stage.rename(run / "estimate")
+        except OSError:
+            run.rmdir()
+            raise
+        return run
+
+
 def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids, *, write_block_details=False):
     """작업번호의 프로그램 비교표와 작업번호·공정 통계를 생성한다."""
     programs = find_programs(analysis_root / work_order / "nc data")
@@ -498,7 +519,6 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
         keys = selected_ids
     parent = output_root / work_order
     parent.mkdir(parents=True, exist_ok=True)
-    destination = parent / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     with TemporaryDirectory(dir=parent) as tmp:
         stage = Path(tmp) / "result"
         stage.mkdir()
@@ -518,7 +538,7 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
                      for process, group in sorted(groups.items()))
         write_rows(stage / "program_comparison.csv", rows, COMPARISON_FIELDS)
         write_rows(stage / "bell_statistics.csv", stats, STATISTICS_FIELDS)
-        stage.rename(destination)
+        destination = publish_estimate(stage, parent)
     print(f"[{work_order}] compared={stats[0]['compared_count']}/{len(rows)} -> {destination}")
     return destination
 

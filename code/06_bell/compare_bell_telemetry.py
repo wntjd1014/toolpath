@@ -1,7 +1,7 @@
 r"""작업번호별 Bell 상세 결과를 선정된 실측 가공 회차와 비교한다.
 
 사용 예
-python code/06_bell/compare_bell_telemetry.py --work-order 26M2270D_F03 --bell-run "<Bell 실행 폴더>"
+python code/06_bell/compare_bell_telemetry.py --work-order 26M2270D_F03 --bell-run analysis/bell_test/26M2270D_F03/run_001
 """
 
 import argparse
@@ -9,7 +9,7 @@ import csv
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from datetime import datetime
+from itertools import groupby, pairwise
 import math
 from pathlib import Path
 import re
@@ -17,10 +17,12 @@ from tempfile import TemporaryDirectory
 
 
 DETAIL_SUFFIX = "_bell_blocks.csv"
+TELEMETRY_OUTPUTS = ("bell_runtime_windows.csv", "bell_telemetry_match.csv", "bell_match_summary.csv")
 WINDOW_FIELDS = (
     "work_order", "program_id", "cycle_no", "start_label", "end_label",
     "start_epoch", "end_epoch", "actual_run_seconds", "bell_seconds",
     "error_seconds", "cumulative_error_seconds", "status",
+    "start_epoch_first_label", "end_epoch_first_label",
 )
 TELEMETRY_FIELDS = (
     "work_order", "program_id", "cycle_no", "machine_id", "epoch", "nc_label",
@@ -117,7 +119,8 @@ def find_inputs(args):
 
 def read_bell_paths(bell_run):
     """Bell 상세 경로에서 공정이 포함된 프로그램 ID를 찾는다."""
-    folder = bell_run / "block_details"
+    estimate = bell_run / "estimate"
+    folder = (estimate if estimate.is_dir() else bell_run) / "block_details"
     result = {}
     for path in sorted(folder.rglob(f"*{DETAIL_SUFFIX}")):
         name = path.relative_to(folder).as_posix().removesuffix(DETAIL_SUFFIX)
@@ -250,52 +253,102 @@ def cycle_runtime(cycle):
     return selected, "matched"
 
 
+@dataclass(frozen=True)
+class RuntimePoint:
+    """같은 초에 기록된 가동시간과 관측 라벨을 보관한다."""
+
+    epoch: int
+    first_label: int | None
+    last_label: int | None
+    run_seconds: float
+    delta_seconds: float
+    line_reversal: bool
+
+
+def runtime_points(runtime):
+    """기록 순서대로 같은 초의 샘플을 묶고 내부 라벨 역행을 확인한다."""
+    for epoch, group in groupby(runtime, key=lambda row: int(row["epoch"])):
+        records = list(group)
+        labels = [label(row["program_line"]) for row in records]
+        known_labels = [n for n in labels if n is not None]
+        yield RuntimePoint(
+            epoch, labels[0], labels[-1],
+            math.fsum(number(row["run_seconds_inc"]) or 0.0 for row in records),
+            max(number(row["delta_seconds"]) or 0.0 for row in records),
+            any(after < before for before, after in pairwise(known_labels)),
+        )
+
+
 def write_windows(cycle, runtime, blocks, job, writer, window_seconds, max_gap):
-    """실측 경계 사이의 가동시간과 Bell 누적시간 차이를 저장한다."""
+    """회차 내 가동시간을 비교 구간과 사유별 제외 구간에 한 번씩 배정한다."""
     program = cycle.program
+    points = list(runtime_points(runtime))
+    prefix = [0.0]
+    for point in points:
+        prefix.append(prefix[-1] + point.run_seconds)
+    program.logged += prefix[-1]
 
     def emit(start, end, status):
-        """구간을 한 행으로 기록하고 비교 가능한 시간만 누적한다."""
-        a, b = labels[start], labels[end]
-        actual = prefix[end + 1] - prefix[start + 1]
+        """실측시간을 기록하고 유효한 비교만 오차에 합산한다."""
+        left, right = points[start], points[end]
+        actual = prefix[end + 1] - (prefix[start + 1] if status != "cycle_start_credit" else 0.0)
         bell = error = None
-        if status == "matched":
-            bell = blocks[b][0] - blocks[a][0]
-            error = bell - actual
-            program.actual += actual
-            program.bell += bell
+        if status == "candidate":
+            status = "no_line_progress"
+            if right.last_label > left.last_label:
+                status = "no_actual_runtime"
+                if actual > 0:
+                    bell = blocks[right.last_label][0] - blocks[left.last_label][0]
+                    error = bell - actual
+                    program.actual += actual
+                    program.bell += bell
+                    status = "matched"
         program.windows[status] += 1
-        writer.writerow((job, program.name, cycle.number, a, b, times[start], times[end],
-                         round(actual, 6), bell, error, program.bell - program.actual, status))
+        writer.writerow((
+            job, program.name, cycle.number, left.last_label, right.last_label,
+            left.epoch, right.epoch, round(actual, 6), bell, error, program.bell - program.actual, status,
+            left.first_label, right.first_label,
+        ))
 
-    times = [int(row["epoch"]) for row in runtime]
-    labels = [label(row["program_line"]) for row in runtime]
-    prefix = [0.0]
-    for row in runtime:
-        prefix.append(prefix[-1] + (number(row["run_seconds_inc"]) or 0.0))
-    program.logged += prefix[-1]
-    anchor = last = None
-    for i, n in enumerate(labels):
-        if i:
-            previous = labels[i - 1]
-            gap = max(times[i] - times[i - 1], number(runtime[i]["delta_seconds"]) or 0.0)
-            if gap > max_gap or (previous is not None and n is not None and n < previous):
-                if anchor is not None and last > anchor and labels[last] > labels[anchor]:
-                    emit(anchor, last, "matched")
-                    anchor = last
-                emit(anchor if anchor is not None else i - 1, i,
-                     "sample_gap" if gap > max_gap else "line_reversal")
-                anchor = last = None
-        if n not in blocks:
-            continue
+    def compare_span(start, end):
+        """공백이나 역행이 없는 범위에서 약 60초씩 비교한다."""
+        anchor = last = None
+        for i in range(start, end + 1):
+            point = points[i]
+            if point.last_label not in blocks:
+                continue
+            if anchor is None:
+                if i > start:
+                    emit(start, i, "unmatched_bell_boundary")
+                anchor = i
+            last = i
+            if (point.epoch - points[anchor].epoch >= window_seconds
+                    and point.last_label > points[anchor].last_label):
+                emit(anchor, i, "candidate")
+                anchor = i
         if anchor is None:
-            anchor = i
-        last = i
-        if n > labels[anchor] and times[i] - times[anchor] >= window_seconds:
-            emit(anchor, i, "matched")
-            anchor = i
-    if anchor is not None and last > anchor and labels[last] > labels[anchor]:
-        emit(anchor, last, "matched")
+            if end > start:
+                emit(start, end, "unmatched_bell_boundary")
+            return
+        if last > anchor:
+            emit(anchor, last, "candidate")
+        if end > last:
+            emit(last, end, "unmatched_bell_boundary")
+
+    if points[0].run_seconds:
+        emit(0, 0, "cycle_start_credit")
+    start = 0
+    for i, (left, right) in enumerate(pairwise(points), start=1):
+        gap = max(right.epoch - left.epoch, right.delta_seconds)
+        reversal = right.line_reversal or (
+            left.last_label is not None and right.first_label is not None
+            and right.first_label < left.last_label
+        )
+        if gap > max_gap or reversal:
+            compare_span(start, i - 1)
+            emit(i - 1, i, "sample_gap" if gap > max_gap else "line_reversal")
+            start = i
+    compare_span(start, len(points) - 1)
 
 
 def pct(numerator, denominator):
@@ -323,13 +376,56 @@ def summarize(writer, job, scope, name, status, programs):
     ))
 
 
+def check_destination(destination, overwrite):
+    """덮어쓰기 전에 기존 결과와 출력 위치를 확인한다."""
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        raise ValueError(f"비교 결과 폴더를 사용할 수 없습니다: {destination}")
+    for name in TELEMETRY_OUTPUTS:
+        path = destination / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"비교 결과 파일을 사용할 수 없습니다: {path}")
+        if path.exists() and not overwrite:
+            raise FileExistsError(f"기존 비교 결과가 있습니다. --overwrite로 교체할 수 있습니다: {path}")
+
+
+def publish_telemetry(batch, destination, overwrite):
+    """생성이 끝난 결과만 게시하고 교체 중 오류가 나면 기존 파일을 복구한다."""
+    lock = destination.with_name(".telemetry.lock")
+    lock.mkdir()
+    try:
+        check_destination(destination, overwrite)
+        if not destination.exists():
+            batch.rename(destination)
+            return
+
+        backup = batch.parent / "previous"
+        backup.mkdir()
+        saved = []
+        published = []
+        try:
+            for name in TELEMETRY_OUTPUTS:
+                current = destination / name
+                if current.exists():
+                    current.rename(backup / name)
+                    saved.append(name)
+            for name in TELEMETRY_OUTPUTS:
+                (batch / name).rename(destination / name)
+                published.append(name)
+        except OSError:
+            for name in published:
+                (destination / name).rename(batch / name)
+            for name in saved:
+                (backup / name).rename(destination / name)
+            raise
+    finally:
+        lock.rmdir()
+
+
 def export(args, programs, by_file, bell_paths):
-    """새 결과 폴더에 시간·속도 비교와 프로그램별 집계를 저장한다."""
+    """같은 Bell 실행 폴더의 telemetry에 비교 CSV를 저장한다."""
     job = args.work_order
-    root = args.output_root / job
-    root.mkdir(parents=True, exist_ok=True)
-    destination = root / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    with TemporaryDirectory(dir=root) as tmp:
+    destination = args.bell_run / "telemetry"
+    with TemporaryDirectory(dir=args.bell_run) as tmp:
         batch = Path(tmp) / "result"
         batch.mkdir()
         with ExitStack() as files:
@@ -340,9 +436,9 @@ def export(args, programs, by_file, bell_paths):
                 out.writerow(fields)
                 return out
 
-            windows = writer("bell_runtime_windows.csv", WINDOW_FIELDS)
-            telemetry = writer("bell_telemetry_match.csv", TELEMETRY_FIELDS)
-            summary = writer("bell_match_summary.csv", SUMMARY_FIELDS)
+            windows = writer(TELEMETRY_OUTPUTS[0], WINDOW_FIELDS)
+            telemetry = writer(TELEMETRY_OUTPUTS[1], TELEMETRY_FIELDS)
+            summary = writer(TELEMETRY_OUTPUTS[2], SUMMARY_FIELDS)
             program_cycles = defaultdict(list)
             for cycles in by_file.values():
                 for cycle in cycles:
@@ -365,7 +461,7 @@ def export(args, programs, by_file, bell_paths):
                         program.status = "no_comparable_windows"
                 summarize(summary, job, "program", program.name, program.status, [program])
             summarize(summary, job, "work_order", "", "summary", list(programs.values()))
-        batch.rename(destination)
+        publish_telemetry(batch, destination, args.overwrite)
     return destination
 
 
@@ -373,11 +469,11 @@ def main():
     """인자를 받아 한 작업번호의 모든 Bell 상세 파일을 비교한다."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work-order", required=True)
-    parser.add_argument("--bell-run", required=True, type=Path, help="block_details가 있는 Bell 실행 폴더")
+    parser.add_argument("--bell-run", required=True, type=Path, help="Bell 실행 폴더 (예: run_001)")
     script_dir = Path(__file__).resolve().parent
     default_root = script_dir.parent.parent if script_dir.parent.name == "code" else Path.cwd()
     parser.add_argument("--project-root", type=Path, default=default_root)
-    parser.add_argument("--output-root", type=Path, help="기본값: 프로젝트의 analysis/bell_telemetry")
+    parser.add_argument("--overwrite", action="store_true", help="같은 실행의 telemetry 결과 CSV 교체")
     parser.add_argument("--log-dir", type=Path, help="두 실측 CSV가 들어 있는 폴더")
     parser.add_argument("--review", type=Path, help="선정 회차 정보가 있는 target_review CSV")
     parser.add_argument("--window-seconds", type=int, default=60)
@@ -387,10 +483,11 @@ def main():
         parser.error("작업번호는 영문, 숫자, 밑줄, 하이픈만 사용할 수 있습니다.")
     if min(args.window_seconds, args.max_gap_seconds) <= 0:
         parser.error("구간 시간과 공백 기준은 양수여야 합니다.")
-    args.output_root = args.output_root or args.project_root / "analysis" / "bell_telemetry"
     try:
-        log_dir, review, cycles = find_inputs(args)
+        args.bell_run = args.bell_run.resolve()
         bell_paths = read_bell_paths(args.bell_run)
+        check_destination(args.bell_run / "telemetry", args.overwrite)
+        log_dir, review, cycles = find_inputs(args)
         programs, by_file = read_selection(args.work_order, review, cycles, bell_paths)
         read_samples(log_dir, args.work_order, by_file)
         print(export(args, programs, by_file, bell_paths))
