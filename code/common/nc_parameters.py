@@ -8,6 +8,8 @@ TOKEN_RE = re.compile(r"(?<![A-Z])([A-Z]+)(" + NUMBER + r")", re.I)
 F_MAX_RE = re.compile(r"\bF\s*MAX\b", re.I)
 F_Q_RE = re.compile(r"\bF\s*Q(\d+)\b", re.I)
 AXIS_Q_RE = re.compile(r"\b([XYZAC])\s*([+-]?)\s*Q(\d+)\b", re.I)
+LINEAR_RE = re.compile(r"^L(?:\s|$)", re.I)
+FEED_COMMAND_RE = re.compile(r"^(?:L(?:\s|$)|TOOL\s+CALL\b|F\s*(?:MAX|Q\d+|[-+]?\d))", re.I)
 Q_ASSIGN_RE = re.compile(r"^(?:FN\s+(\d+)\s*:\s*)?Q(\d+)\s*=\s*(.+)$", re.I)
 Q_VALUE_RE = re.compile(r"([+-]?)\s*Q(\d+)", re.I)
 NUMBER_RE = re.compile(NUMBER)
@@ -44,9 +46,9 @@ def update_q_parameters(text, parameters):
     return True
 
 
-def parse_feed_token(text, tokens):
+def parse_feed_token(text, tokens, *, is_linear=False):
     """Return a numeric feed, F MAX, or an explicit FQ variable reference."""
-    if not re.match(r"^(?:L(?:\s|$)|TOOL\s+CALL\b|F\s*(?:MAX|Q\d+|[-+]?\d))", text, re.I):
+    if not is_linear and not FEED_COMMAND_RE.match(text):
         return ""
     if F_MAX_RE.search(text):
         return "F MAX"
@@ -81,21 +83,28 @@ class FeedState:
 
 def motion_axes(text, tokens):
     """Return the axes explicitly commanded by an L positioning block."""
-    if not re.match(r"^L(?:\s|$)", text, re.I):
+    if not LINEAR_RE.match(text):
         return set()
+    return linear_axes(tokens, AXIS_Q_RE.findall(text))
+
+
+def linear_axes(tokens, axis_references):
+    """Return literal and Q-referenced axes of a known linear command."""
     axes = {axis for axis in "XYZAC" if axis in tokens}
-    axes.update(axis.upper() for axis, _, _ in AXIS_Q_RE.findall(text))
+    axes.update(axis.upper() for axis, _, _ in axis_references)
     return axes
 
 
-def update_coordinates(text, tokens, coordinates, parameters):
+def update_coordinates(text, tokens, coordinates, parameters, *, axis_references=None):
     """Update literal or Q-referenced axes and return unavailable explicit references."""
     for axis in coordinates:
         if axis in tokens:
             coordinates[axis] = tokens[axis][-1]
 
     errors = []
-    for axis, sign, key in AXIS_Q_RE.findall(text):
+    if axis_references is None:
+        axis_references = AXIS_Q_RE.findall(text)
+    for axis, sign, key in axis_references:
         axis = axis.upper()
         if axis not in coordinates:
             continue

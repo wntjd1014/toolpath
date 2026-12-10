@@ -1378,9 +1378,11 @@ class PipelinePathTests(unittest.TestCase):
             self.assertLess(stages.index(validation), stages.index(cycle_detection))
             self.assertLess(stages.index(cycle_detection), stages.index(cycle_target))
             self.assertLess(stages.index(cycle_target), stages.index(parsing))
-            engineered = next(stage for stage in stages if stage.name == "NC 파생 Feature 생성")
+            features = next(stage for stage in stages if stage.name == "NC 프로그램 Feature 생성")
             engineered_path = paths.feature_engineering_root / "nc_engineered_features.csv"
-            self.assertEqual(engineered.outputs[0], engineered_path)
+            self.assertIn(engineered_path, features.outputs)
+            self.assertEqual(features.command[features.command.index("--engineered-output") + 1], str(engineered_path))
+            self.assertNotIn("NC 파생 Feature 생성", [stage.name for stage in stages])
             telemetry = next(stage for stage in stages if stage.name == "NC와 Telemetry 매칭")
             self.assertIn("--cycle-details", telemetry.command)
             self.assertIn("--source-nc-root", telemetry.command)

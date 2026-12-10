@@ -28,6 +28,7 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.paths import DATASET_NAME, get_dataset_paths  # noqa: E402
+from common.nc_block_rows import aggregate_block_rows, to_float  # noqa: E402
 
 
 # shortcut: calibrate these thresholds after reviewing more work orders and actual machining-time effects.
@@ -56,25 +57,12 @@ MISSINGNESS_FIELDS = ["feature", "program_count", "missing_count", "missing_rati
 MISSING_DETAIL_FIELDS = ["program_file", "program_id", "process_folder", "feature", "original_value"]
 
 
-def to_float(value: object) -> float | None:
-    """Convert a finite numeric CSV value to float, excluding F MAX."""
-    try:
-        text = str(value or "").strip()
-        if not text or text.upper() == "F MAX":
-            return None
-        number = float(text)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
-
-
-def effective_feed(row: dict[str, str]) -> str:
+def effective_feed(row: dict[str, str], default_feed: str) -> str:
     """Read the effective Feed setting from one parsed NC movement block."""
     return str(
         row.get("feed_rate_effective")
         or row.get("effective_feed_rate")
-        or row.get("feed_rate")
-        or ""
+        or default_feed
     ).strip()
 
 
@@ -94,8 +82,12 @@ def direction_from_row(row: dict[str, str]) -> tuple[tuple[float, float, float],
 
 def aggregate_blocks(path: Path) -> dict[str, float | int | str]:
     """Create program-level NC-derived Features from movement blocks."""
+    return aggregate_block_rows(path, summarize_engineered_blocks)[0]
+
+
+def summarize_engineered_blocks(_fields):
+    """Accumulate derived features from decoded NC blocks and yield the final row."""
     stats: dict[str, float | int] = {
-        "motion_block_count": 0,
         "known_xyz_count": 0,
         "unresolved_xyz_count": 0,
         "total_move_distance": 0.0,
@@ -115,54 +107,53 @@ def aggregate_blocks(path: Path) -> dict[str, float | int | str]:
     previous_direction: tuple[float, float, float] | None = None
     previous_frame: tuple[str | None, str | None] | None = None
 
-    with path.open("r", encoding="utf-8-sig", newline="") as file:
-        for row in csv.DictReader(file):
-            stats["motion_block_count"] += 1
-            distance = to_float(row.get("move_distance"))
-            if row.get("move_distance_status") != "rotary_only":
-                stats["unresolved_xyz_count" if distance is None else "known_xyz_count"] += 1
+    while (block := (yield)) is not None:
+        row, distance, basic_feed, basic_numeric_feed = block
+        if row.get("move_distance_status") != "rotary_only":
+            stats["unresolved_xyz_count" if distance is None else "known_xyz_count"] += 1
+        if distance is not None:
+            stats["total_move_distance"] += distance
+
+        feed = effective_feed(row, basic_feed)
+        if feed and previous_feed is not None:
+            stats["feed_transition_count"] += 1
+            if feed != previous_feed:
+                stats["feed_change_count"] += 1
+        if feed:
+            previous_feed = feed
+
+        if feed.upper() == "F MAX":
             if distance is not None:
-                stats["total_move_distance"] += distance
-
-            feed = effective_feed(row)
-            if feed and previous_feed is not None:
-                stats["feed_transition_count"] += 1
-                if feed != previous_feed:
-                    stats["feed_change_count"] += 1
-            if feed:
-                previous_feed = feed
-
-            if feed.upper() == "F MAX":
-                if distance is not None:
-                    stats["fmax_distance"] += distance
-            else:
-                numeric_feed = to_float(feed)
+                stats["fmax_distance"] += distance
+        elif distance is not None:
+            numeric_feed = basic_numeric_feed if feed == basic_feed else to_float(feed)
+            if numeric_feed is not None and numeric_feed >= HIGH_FEED_THRESHOLD:
+                stats["high_feed_distance"] += distance
+            if numeric_feed is not None and numeric_feed > 0 and distance > 0:
                 spindle = effective_spindle(row)
-                if distance is not None and numeric_feed is not None and numeric_feed >= HIGH_FEED_THRESHOLD:
-                    stats["high_feed_distance"] += distance
-                if distance is not None and spindle is not None and spindle > 0 and numeric_feed is not None and numeric_feed > 0 and distance > 0:
+                if spindle is not None and spindle > 0:
                     stats["spindle_feed_ratio_weighted_sum"] += (spindle / numeric_feed) * distance
                     stats["spindle_feed_interaction_weighted_sum"] += spindle * numeric_feed * distance
                     stats["spindle_feed_weight"] += distance
 
-            frame = (row.get("coordinate_frame"), row.get("coordinate_frame_id"))
-            if frame != previous_frame or row.get("move_distance_status") == "unresolved_position":
-                previous_direction = None
-            previous_frame = frame
-            direction_data = direction_from_row(row)
-            if direction_data is not None:
-                direction, direction_length = direction_data
-                stats["xyz_move_count"] += 1
-                if direction_length <= SHORT_MOVE_THRESHOLD:
-                    stats["short_move_count"] += 1
-                if previous_direction is not None:
-                    stats["direction_transition_count"] += 1
-                    cosine = sum(left * right for left, right in zip(previous_direction, direction))
-                    if cosine < DIRECTION_CHANGE_COSINE:
-                        stats["direction_change_count"] += 1
-                previous_direction = direction
-            if row.get("cycle_call") == "1":
-                previous_direction = None
+        frame = (row.get("coordinate_frame"), row.get("coordinate_frame_id"))
+        if frame != previous_frame or row.get("move_distance_status") == "unresolved_position":
+            previous_direction = None
+        previous_frame = frame
+        direction_data = direction_from_row(row)
+        if direction_data is not None:
+            direction, direction_length = direction_data
+            stats["xyz_move_count"] += 1
+            if direction_length <= SHORT_MOVE_THRESHOLD:
+                stats["short_move_count"] += 1
+            if previous_direction is not None:
+                stats["direction_transition_count"] += 1
+                cosine = sum(left * right for left, right in zip(previous_direction, direction))
+                if cosine < DIRECTION_CHANGE_COSINE:
+                    stats["direction_change_count"] += 1
+            previous_direction = direction
+        if row.get("cycle_call") == "1":
+            previous_direction = None
 
     total_distance = float(stats["total_move_distance"])
     feed_transitions = int(stats["feed_transition_count"])
@@ -171,7 +162,7 @@ def aggregate_blocks(path: Path) -> dict[str, float | int | str]:
     spindle_weight = float(stats["spindle_feed_weight"])
     known_xyz_count = int(stats["known_xyz_count"])
     distance_observed = bool(known_xyz_count or not stats["unresolved_xyz_count"])
-    return {
+    yield {
         "_total_move_distance": total_distance if distance_observed else "",
         "feed_transition_ratio": int(stats["feed_change_count"]) / feed_transitions if feed_transitions else 0.0,
         "fmax_distance_ratio": float(stats["fmax_distance"]) / total_distance if total_distance else "",
@@ -209,19 +200,22 @@ def build_rows(input_root: Path) -> list[dict[str, float | int | str]]:
         process_folder = "/".join(relative_program.parts[:-1])
         tool_count = count_tool_calls(program_folder / f"{program_file}_nc_events.csv")
         values = aggregate_blocks(block_path)
-        total_move_distance = values.pop("_total_move_distance")
-        rows.append(
-            {
-                "program_file": program_file,
-                "program_id": f"{process_folder}/{program_file}",
-                "process_folder": process_folder,
-                **values,
-                "distance_per_tool": float(total_move_distance) / max(tool_count, 1) if total_move_distance != "" else "",
-            }
-        )
+        rows.append(build_engineered_row(program_file, process_folder, values, tool_count))
     if not rows:
         raise FileNotFoundError(f"No *_nc_blocks.csv found under: {input_root}")
     return rows
+
+
+def build_engineered_row(program_file, process_folder, values, tool_count):
+    """Build the engineered feature row from the block summary and tool count."""
+    total_move_distance = values.pop("_total_move_distance")
+    return {
+        "program_file": program_file,
+        "program_id": f"{process_folder}/{program_file}",
+        "process_folder": process_folder,
+        **values,
+        "distance_per_tool": float(total_move_distance) / max(tool_count, 1) if total_move_distance != "" else "",
+    }
 
 
 def is_blank(value: object) -> bool:
@@ -265,6 +259,21 @@ def write_csv(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
+def write_engineered_outputs(rows, output_path, missingness_path=None, missing_detail_path=None):
+    """Write the engineered-feature table and its two missing-value reports."""
+    missingness_path = missingness_path or output_path.with_name("nc_engineered_feature_missingness.csv")
+    missing_detail_path = missing_detail_path or output_path.with_name("nc_engineered_feature_missing_detail.csv")
+    missingness_rows, missing_detail_rows = build_missingness(rows)
+    write_csv(output_path, OUTPUT_FIELDS, rows)
+    write_csv(missingness_path, MISSINGNESS_FIELDS, missingness_rows)
+    write_csv(missing_detail_path, MISSING_DETAIL_FIELDS, missing_detail_rows)
+    print(f"programs={len(rows)}")
+    print(f"missing_feature_cells={len(missing_detail_rows)}")
+    print(f"output={output_path}")
+    print(f"missingness={missingness_path}")
+    print(f"missing_detail={missing_detail_path}")
+
+
 def main() -> None:
     """Parse paths and generate the separate NC-engineered Feature CSV."""
     parser = argparse.ArgumentParser(description="Build NC-derived engineered Features for Model 2.")
@@ -278,19 +287,9 @@ def main() -> None:
     paths = get_dataset_paths(args.dataset)
     input_root = args.input_root or paths.parsed_nc_root
     output_path = args.output or paths.feature_engineering_root / "nc_engineered_features.csv"
-    missingness_path = args.missingness_output or output_path.with_name("nc_engineered_feature_missingness.csv")
-    missing_detail_path = args.missing_detail_output or output_path.with_name("nc_engineered_feature_missing_detail.csv")
     rows = build_rows(input_root)
-    missingness_rows, missing_detail_rows = build_missingness(rows)
-    write_csv(output_path, OUTPUT_FIELDS, rows)
-    write_csv(missingness_path, MISSINGNESS_FIELDS, missingness_rows)
-    write_csv(missing_detail_path, MISSING_DETAIL_FIELDS, missing_detail_rows)
-    print(f"programs={len(rows)}")
-    print(f"missing_feature_cells={len(missing_detail_rows)}")
     print(f"input={input_root}")
-    print(f"output={output_path}")
-    print(f"missingness={missingness_path}")
-    print(f"missing_detail={missing_detail_path}")
+    write_engineered_outputs(rows, output_path, args.missingness_output, args.missing_detail_output)
 
 
 if __name__ == "__main__":

@@ -15,22 +15,11 @@ if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
 from common.paths import DATASET_NAME, MODEL1_PATHS, PARSED_NC_ROOT  # noqa: E402
+from common.nc_block_rows import aggregate_block_rows, to_float  # noqa: E402
 
 
 DEFAULT_INPUT_ROOT = PARSED_NC_ROOT
 DEFAULT_OUTPUT = MODEL1_PATHS.features_root / f"program_features_{DATASET_NAME}.csv"
-
-
-def to_float(value):
-    """Convert a CSV value to float, returning None for blanks and F MAX."""
-    try:
-        text = str(value or "").strip()
-        if not text or text.upper() == "F MAX":
-            return None
-        number = float(text)
-        return number if math.isfinite(number) else None
-    except (TypeError, ValueError):
-        return None
 
 
 def update_numeric(stats, key, value):
@@ -60,7 +49,11 @@ def numeric_summary(stats, key):
 
 def aggregate_blocks(path):
     """Aggregate movement, coordinate, Feed, and axis features."""
-    path = Path(path)
+    return aggregate_block_rows(path, summarize_basic_blocks)[0]
+
+
+def summarize_basic_blocks(fields):
+    """Accumulate basic features from decoded NC blocks and yield the final row."""
     stats = {
         "motion_block_count": 0,
         "total_move_distance": 0.0,
@@ -87,64 +80,58 @@ def aggregate_blocks(path):
     frame_bounds = {}
     known_by_feed = {"rapid": 0, "feed": 0}
     unresolved_by_feed = {"rapid": 0, "feed": 0}
-    with path.open("r", newline="", encoding="utf-8-sig") as fh:
-        reader = csv.DictReader(fh)
-        fields = set(reader.fieldnames or [])
-        for row in reader:
-            stats["motion_block_count"] += 1
-            distance = to_float(row.get("move_distance"))
-            xyz_block = row.get("move_distance_status") != "rotary_only"
-            if xyz_block:
-                if distance is None:
-                    stats["distance_unresolved_count"] += 1
-                else:
-                    stats["distance_known_count"] += 1
-            if distance is not None:
-                stats["total_move_distance"] += distance
-            feed = (row.get("feed_rate") or "").strip()
-            if feed.upper() == "F MAX":
-                stats["fmax_count"] += 1
-                if distance is not None:
-                    stats["rapid_distance"] += distance
-                if xyz_block:
-                    (unresolved_by_feed if distance is None else known_by_feed)["rapid"] += 1
+    axis_command_fields = {axis: f"{axis}_commanded" in fields for axis in ("a", "c")}
+    while (block := (yield)) is not None:
+        row, distance, feed, numeric_feed = block
+        stats["motion_block_count"] += 1
+        xyz_block = row.get("move_distance_status") != "rotary_only"
+        if xyz_block:
+            if distance is None:
+                stats["distance_unresolved_count"] += 1
             else:
-                numeric_feed = to_float(feed)
-                if numeric_feed is not None:
-                    if distance is not None:
-                        stats["feed_distance"] += distance
-                    if xyz_block:
-                        (unresolved_by_feed if distance is None else known_by_feed)["feed"] += 1
-                    stats["numeric_feed_count"] += 1
-                    update_numeric(stats, "feed", numeric_feed)
-                    feeds.add(numeric_feed)
-            if feed and feed != previous_feed:
-                stats["feed_change_count"] += 1
-                previous_feed = feed
-            frame_id = row.get("coordinate_frame_id")
-            if row.get("coordinate_frame") == "workpiece" and frame_id:
-                bounds = frame_bounds.setdefault(frame_id, {})
-                for axis in ("x", "y", "z"):
-                    value = to_float(row.get(axis))
-                    if value is not None:
-                        low, high = bounds.get(axis, (value, value))
-                        bounds[axis] = (min(low, value), max(high, value))
-            for axis in ("a", "c"):
+                stats["distance_known_count"] += 1
+        if distance is not None:
+            stats["total_move_distance"] += distance
+        if feed.upper() == "F MAX":
+            stats["fmax_count"] += 1
+            if distance is not None:
+                stats["rapid_distance"] += distance
+            if xyz_block:
+                (unresolved_by_feed if distance is None else known_by_feed)["rapid"] += 1
+        elif numeric_feed is not None:
+            if distance is not None:
+                stats["feed_distance"] += distance
+            if xyz_block:
+                (unresolved_by_feed if distance is None else known_by_feed)["feed"] += 1
+            stats["numeric_feed_count"] += 1
+            update_numeric(stats, "feed", numeric_feed)
+            feeds.add(numeric_feed)
+        if feed and feed != previous_feed:
+            stats["feed_change_count"] += 1
+            previous_feed = feed
+        frame_id = row.get("coordinate_frame_id")
+        if row.get("coordinate_frame") == "workpiece" and frame_id:
+            bounds = frame_bounds.setdefault(frame_id, {})
+            for axis in ("x", "y", "z"):
                 value = to_float(row.get(axis))
-                previous = previous_axes[axis]
-                command_field = f"{axis}_commanded"
-                if command_field in fields:
-                    if row.get(command_field) == "1":
-                        stats[f"{axis}_axis_command_count"] += 1
-                        if value is None:
-                            stats[f"{axis}_axis_unresolved_count"] += 1
-                        elif previous is not None and not math.isclose(value, previous, rel_tol=0, abs_tol=1e-9):
-                            stats[f"{axis}_axis_move_count"] += 1
-                    previous_axes[axis] = value
-                elif value is not None:
-                    if previous is None or not math.isclose(value, previous, rel_tol=0, abs_tol=1e-9):
+                if value is not None:
+                    low, high = bounds.get(axis, (value, value))
+                    bounds[axis] = (min(low, value), max(high, value))
+        for axis in ("a", "c"):
+            value = to_float(row.get(axis))
+            previous = previous_axes[axis]
+            if axis_command_fields[axis]:
+                if row.get(f"{axis}_commanded") == "1":
+                    stats[f"{axis}_axis_command_count"] += 1
+                    if value is None:
+                        stats[f"{axis}_axis_unresolved_count"] += 1
+                    elif previous is not None and not math.isclose(value, previous, rel_tol=0, abs_tol=1e-9):
                         stats[f"{axis}_axis_move_count"] += 1
-                    previous_axes[axis] = value
+                previous_axes[axis] = value
+            elif value is not None:
+                if previous is None or not math.isclose(value, previous, rel_tol=0, abs_tol=1e-9):
+                    stats[f"{axis}_axis_move_count"] += 1
+                previous_axes[axis] = value
     # The sum includes only known XYZ distances; keep incomplete coverage visible.
     distance_known = stats["distance_known_count"]
     distance_unresolved = stats["distance_unresolved_count"]
@@ -170,7 +157,7 @@ def aggregate_blocks(path):
     for axis in ("x", "y", "z"):
         ranges = [bounds[axis][1] - bounds[axis][0] for bounds in frame_bounds.values() if axis in bounds]
         stats[f"{axis}_local_range_max"] = max(ranges) if ranges else ""
-    return stats
+    yield stats
 
 
 def aggregate_events(path):
@@ -271,12 +258,29 @@ def read_metadata(path):
         return next(csv.DictReader(fh), {})
 
 
-def build_program_features(input_root, output_path):
-    """Build one aggregated Feature row for every parsed NC program."""
+def build_program_features(input_root, output_path, *, engineered_output=None):
+    """Build basic features and optionally write engineered features in the same pass."""
     input_root = Path(input_root)
     output_path = Path(output_path)
+    summarizers = (summarize_basic_blocks,)
+    if engineered_output is not None:
+        from build_nc_engineered_features import (
+            build_engineered_row, count_tool_calls, summarize_engineered_blocks, write_engineered_outputs,
+        )
+
+        engineered_output = Path(engineered_output)
+        output_paths = (
+            output_path, engineered_output,
+            engineered_output.with_name("nc_engineered_feature_missingness.csv"),
+            engineered_output.with_name("nc_engineered_feature_missing_detail.csv"),
+        )
+        if len({path.resolve() for path in output_paths}) != len(output_paths):
+            raise ValueError("Basic, engineered, and missing-value outputs must use different paths")
+        summarizers += (summarize_engineered_blocks,)
+
     block_paths = sorted(input_root.rglob("*_nc_blocks.csv"))
     rows = []
+    engineered_rows = []
     for block_path in block_paths:
         program_folder = block_path.parent
         prefix = block_path.name[: -len("_nc_blocks.csv")]
@@ -285,7 +289,7 @@ def build_program_features(input_root, output_path):
             continue
         event_path = program_folder / f"{prefix}_nc_events.csv"
         metadata_path = program_folder / f"{prefix}_file_metadata.csv"
-        blocks = aggregate_blocks(block_path)
+        blocks, *derived = aggregate_block_rows(block_path, *summarizers)
         events = aggregate_events(event_path)
         metadata = read_metadata(metadata_path)
         relative_program = program_folder.relative_to(input_root)
@@ -303,6 +307,10 @@ def build_program_features(input_root, output_path):
             "parse_unknown_count": metadata.get("unknown_count", ""),
         }
         rows.append(row)
+        if derived:
+            engineered_rows.append(
+                build_engineered_row(prefix, process_folder, derived[0], count_tool_calls(event_path))
+            )
     if not rows:
         raise FileNotFoundError(f"No *_nc_blocks.csv found under {input_root}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -312,6 +320,8 @@ def build_program_features(input_root, output_path):
         writer.writeheader()
         writer.writerows(rows)
     print(f"programs={len(rows)} output={output_path}")
+    if engineered_output is not None:
+        write_engineered_outputs(engineered_rows, engineered_output)
 
 
 def main():
@@ -319,8 +329,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input-root", type=Path, default=DEFAULT_INPUT_ROOT)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--engineered-output", type=Path, help="같은 블록 읽기에서 파생 Feature CSV도 생성")
     args = parser.parse_args()
-    build_program_features(args.input_root, args.output)
+    build_program_features(args.input_root, args.output, engineered_output=args.engineered_output)
 
 
 if __name__ == "__main__":

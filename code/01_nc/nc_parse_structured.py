@@ -1,3 +1,4 @@
+from itertools import chain, islice
 from pathlib import Path
 import csv
 import math
@@ -12,13 +13,14 @@ if str(CODE_ROOT) not in sys.path:
 
 from common.paths import NC_ROOT, PARSED_NC_ROOT  # noqa: E402
 from common.nc_parameters import (  # noqa: E402
-    FeedState, motion_axes, parse_feed_token, parse_tokens, update_coordinates, update_q_parameters,
+    AXIS_Q_RE, LINEAR_RE, FeedState, linear_axes, parse_feed_token, parse_tokens,
+    update_coordinates, update_q_parameters,
 )
 
 
 SOURCE = NC_ROOT
 OUTPUT = PARSED_NC_ROOT
-NC_LABEL_RE = re.compile(r"^\s*(\d+)\s+")
+NC_PREFIX_RE = re.compile(r"^\s*(\d+)(\s+|$)")
 TOOL_CALL_RE = re.compile(r"\bTOOL\s+CALL\s+(\d+)", re.I)
 PROGRAM_CALL_RE = re.compile(r"\bCALL\s+PGM\s+(.+)$", re.I)
 CYCLE_RE = re.compile(r"\bCYCL\s+DEF\s+([0-9]+(?:\.[0-9]+)?)", re.I)
@@ -150,12 +152,6 @@ class CycleState:
         return fields
 
 
-def parse_nc_label(raw_text):
-    """Extract the numeric NC label while preserving physical line_no separately."""
-    match = NC_LABEL_RE.match(raw_text)
-    return match.group(1) if match else ""
-
-
 def parse_event_fields(text, tokens):
     """Extract event-specific values from tool, program, cycle, label, Q, and M syntax."""
     tool_match = TOOL_CALL_RE.search(text)
@@ -197,9 +193,15 @@ def parse_file():
     """Stream one NC file into metadata, motion blocks, and events."""
     OUTPUT.mkdir(parents=True, exist_ok=True)
     with SOURCE.open("r", encoding="latin-1", errors="replace") as fh:
-        lines = fh.readlines()
-    metadata = parse_metadata(lines)
-    metadata.update({"line_count": len(lines), "source_size_bytes": SOURCE.stat().st_size})
+        return parse_lines(fh)
+
+
+def parse_lines(source):
+    """Parse the buffered header and stream the remaining NC lines in program order."""
+    header = list(islice(source, 80))
+    metadata = parse_metadata(header)
+    metadata.update({"line_count": 0, "source_size_bytes": SOURCE.stat().st_size})
+    file_name = metadata["file_name"]
 
     block_fields = [
         "file_name", "line_no", "nc_label", "nc_row_key", "raw_text", "motion_type", "x", "y", "z", "a", "c",
@@ -250,16 +252,19 @@ def parse_file():
         )
         unw.writeheader()
 
-        for line_no, raw in enumerate(lines, 1):
+        line_no = 0
+        for line_no, raw in enumerate(chain(header, source), 1):
             raw_text = raw.rstrip("\r\n")
-            nc_label = parse_nc_label(raw_text)
-            nc_row_key = f"{SOURCE.name}::{line_no}"
-            body = re.sub(r"^\s*\d+(?:\s+|$)", "", raw_text).strip()
+            prefix = NC_PREFIX_RE.match(raw_text)
+            nc_label = prefix[1] if prefix and prefix[2] else ""
+            nc_row_key = f"{file_name}::{line_no}"
+            body = raw_text[prefix.end():].strip() if prefix else raw_text.strip()
             body_no_comment = body.split(";", 1)[0].strip()
             tokens = parse_tokens(body_no_comment)
             upper = body_no_comment.upper()
-            is_linear = bool(re.match(r"^L(?:\s|$)", body_no_comment, re.I))
-            axes = motion_axes(body_no_comment, tokens)
+            is_linear = bool(LINEAR_RE.match(body_no_comment))
+            axis_references = AXIS_Q_RE.findall(body_no_comment) if is_linear and "Q" in upper else ()
+            axes = linear_axes(tokens, axis_references) if is_linear else set()
             is_motion = bool(axes)
             q_assignment = update_q_parameters(body_no_comment, q_parameters)
             definition_cycle_no = cycle_state.observe(body_no_comment, body.rstrip().endswith("~"))
@@ -283,7 +288,7 @@ def parse_file():
                 current_tool = tool_call_match.group(1)
 
             errors = []
-            feed_command = parse_feed_token(body_no_comment, tokens)
+            feed_command = parse_feed_token(body_no_comment, tokens, is_linear=is_linear)
             effective_feed, feed_source_line = feed_state.apply(feed_command, q_parameters, line_no)
             if feed_command != "" and effective_feed == "":
                 errors.append(f"unresolved_feed_parameter: {feed_command}")
@@ -306,7 +311,9 @@ def parse_file():
             frame_id = workpiece_frame.identify(coordinate_frame, bool(xyz_commands)) if is_motion else ""
             old = tuple(prev[axis] for axis in xyz_axes)
             if is_motion:
-                errors.extend(update_coordinates(body_no_comment, tokens, prev, q_parameters))
+                errors.extend(update_coordinates(
+                    body_no_comment, tokens, prev, q_parameters, axis_references=axis_references,
+                ))
             for error in errors:
                 errw.writerow({"line_no": line_no, "raw_text": raw_text, "error": error})
             spindle_command = tokens.get("S", [""])[-1] if is_linear or tool_call_match or re.match(r"^(?:M[34]\b|S[-+]?\d)", upper) else ""
@@ -327,8 +334,7 @@ def parse_file():
                 else:
                     delta, distance, distance_status = ("", "", ""), "", "unresolved_position"
                 rapid = int(effective_feed == "F MAX") if effective_feed != "" else ""
-                row = {k: "" for k in block_fields}
-                row.update({"file_name": SOURCE.name, "line_no": line_no, "nc_label": nc_label,
+                row = {"file_name": file_name, "line_no": line_no, "nc_label": nc_label,
                             "nc_row_key": nc_row_key, "raw_text": raw_text, "motion_type": "L",
                             "feed_rate": effective_feed, "effective_feed_rate": effective_feed,
                             "feed_rate_command": feed_command, "feed_rate_effective": effective_feed,
@@ -343,7 +349,7 @@ def parse_file():
                             "coordinate_frame": coordinate_frame or "unknown", "coordinate_frame_id": frame_id,
                             "move_distance_status": distance_status,
                             "a_commanded": int("A" in axes), "c_commanded": int("C" in axes),
-                            "cycle_call": int(cycle_call), **cycle_fields})
+                            "cycle_call": int(cycle_call), **cycle_fields}
                 # F MAX describes the positioning block, not the internal cutting motion of a cycle call.
                 if cycle_call:
                     row["is_cutting"] = ""
@@ -366,7 +372,7 @@ def parse_file():
                     metadata["unresolved_distance_count"] += 1
                 for m_index, m_code in enumerate(tokens.get("M", []), 1):
                     ew.writerow({
-                        "file_name": SOURCE.name,
+                        "file_name": file_name,
                         "line_no": line_no,
                         "nc_label": nc_label,
                         "nc_row_key": nc_row_key,
@@ -409,7 +415,7 @@ def parse_file():
                 else: event_type = "M_CODE"
                 parsed_event = parse_event_fields(body_no_comment, tokens)
                 ew.writerow({
-                    "file_name": SOURCE.name,
+                     "file_name": file_name,
                     "line_no": line_no,
                     "nc_label": nc_label,
                     "nc_row_key": nc_row_key,
@@ -441,7 +447,7 @@ def parse_file():
             elif body_no_comment and not body_no_comment.startswith(";") and not body_no_comment.startswith("*"):
                 metadata["unknown_count"] += 1
                 unw.writerow({
-                    "file_name": SOURCE.name,
+                     "file_name": file_name,
                     "line_no": line_no,
                     "nc_label": nc_label,
                     "nc_row_key": nc_row_key,
@@ -453,6 +459,7 @@ def parse_file():
                 # Internal cycle axis motion is not part of the explicit L endpoint calculation.
                 prev["Z"] = None
 
+    metadata["line_count"] = line_no
     xyz_count = metadata["known_distance_count"] + metadata["unresolved_distance_count"]
     metadata["distance_known_ratio"] = metadata["known_distance_count"] / xyz_count if xyz_count else ""
     if metadata["unresolved_distance_count"] and not metadata["known_distance_count"]:
