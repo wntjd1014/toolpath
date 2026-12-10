@@ -31,6 +31,8 @@ AXIS_J = (15000.0,) * 3
 PATH_SPEED, PATH_A, PATH_J = 1666.65, 1200.0 * math.sqrt(3), 15000.0
 JERK_FACTOR = 10 / math.sqrt(3)
 EPS = 1e-9
+SPEED_ABS_TOL_MM_S = 1e-4
+SPEED_REL_TOL = 1e-5
 BLOCK_FIELDS = {
     "file_name", "line_no", "nc_label", "motion_type", "coordinate_frame_id",
     "move_distance_status", "delta_x", "delta_y", "delta_z", "feed_rate_effective",
@@ -193,11 +195,14 @@ def transition_distance(v0, v1, a, j):
     return (v0 + v1) * 0.5 * bell_time(v0, v1, a, j)
 
 
-def largest_feasible(low, high, limit, cost):
-    """거리 제약을 만족하는 가장 큰 후보를 이분법으로 구한다."""
+def largest_feasible(low, high, limit, cost, *, speed_tolerance=0.0):
+    """거리 제약을 만족하는 하한을 반환하고 속도 탐색은 충분히 수렴하면 끝낸다."""
     if cost(high) <= limit:
         return high
     for _ in range(34):
+        width = high - low
+        if width <= speed_tolerance and width <= low * SPEED_REL_TOL:
+            break
         middle = (low + high) * 0.5
         if cost(middle) <= limit:
             low = middle
@@ -235,6 +240,7 @@ def reachable(speed, cap, move):
     return largest_feasible(
         speed, cap, move.length,
         lambda candidate: transition_distance(speed, candidate, move.a, move.j),
+        speed_tolerance=SPEED_ABS_TOL_MM_S,
     )
 
 
@@ -257,6 +263,7 @@ def profile(segment, v0, v1):
     peak = largest_feasible(
         minimum_peak, segment.limit, segment.length,
         lambda v: distance(v0, v) + distance(v, v1),
+        speed_tolerance=SPEED_ABS_TOL_MM_S,
     )
     up = bell_time(v0, peak, segment.a, segment.j)
     down = bell_time(peak, v1, segment.a, segment.j)
