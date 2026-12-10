@@ -1,7 +1,7 @@
 r"""작업번호별 Bell 상세 결과를 선정된 실측 가공 회차와 비교한다.
 
 사용 예
-python "C:\Users\admin\Downloads\compare_bell_telemetry.py" --work-order 26M2270D_F03 --bell-run "D:\toolpath\analysis\bell_test\26M2270D_F03\<실행번호>"
+python code/06_bell/compare_bell_telemetry.py --work-order 26M2270D_F03 --bell-run "<Bell 실행 폴더>"
 """
 
 import argparse
@@ -111,9 +111,7 @@ def find_inputs(args):
         log_dir = candidates[0]
     analysis = root / "analysis"
     review = args.review or analysis / "targets" / "review" / f"target_review_{job}.csv"
-    cycles = args.cycle_details or (
-        analysis / "target_tests" / "v05" / job / "validation" / "program_cycle_details.csv"
-    )
+    cycles = analysis / job / "validation" / "program_cycle_details.csv"
     return log_dir, review, cycles
 
 
@@ -376,11 +374,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work-order", required=True)
     parser.add_argument("--bell-run", required=True, type=Path, help="block_details가 있는 Bell 실행 폴더")
-    parser.add_argument("--project-root", type=Path, default=Path(r"D:\toolpath"))
-    parser.add_argument("--output-root", type=Path, default=Path(r"C:\Users\admin\Downloads\bell_telemetry"))
+    script_dir = Path(__file__).resolve().parent
+    default_root = script_dir.parent.parent if script_dir.parent.name == "code" else Path.cwd()
+    parser.add_argument("--project-root", type=Path, default=default_root)
+    parser.add_argument("--output-root", type=Path, help="기본값: 프로젝트의 analysis/bell_telemetry")
     parser.add_argument("--log-dir", type=Path, help="두 실측 CSV가 들어 있는 폴더")
     parser.add_argument("--review", type=Path, help="선정 회차 정보가 있는 target_review CSV")
-    parser.add_argument("--cycle-details", type=Path, help="검토 파일과 회차 번호가 같은 program_cycle_details CSV")
     parser.add_argument("--window-seconds", type=int, default=60)
     parser.add_argument("--max-gap-seconds", type=int, default=10)
     args = parser.parse_args()
@@ -388,6 +387,7 @@ def main():
         parser.error("작업번호는 영문, 숫자, 밑줄, 하이픈만 사용할 수 있습니다.")
     if min(args.window_seconds, args.max_gap_seconds) <= 0:
         parser.error("구간 시간과 공백 기준은 양수여야 합니다.")
+    args.output_root = args.output_root or args.project_root / "analysis" / "bell_telemetry"
     try:
         log_dir, review, cycles = find_inputs(args)
         bell_paths = read_bell_paths(args.bell_run)
