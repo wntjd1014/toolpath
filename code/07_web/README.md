@@ -17,16 +17,22 @@ python3 -B code/07_web/machining_preview_server.py --port 8002
 
 선택한 파일과 예측 진행 상태는 열린 탭에서 유지됩니다.
 
+## 실측 비교
+
+1. **실측 폴더 선택**에서 `D:\toolpath\data\26M4230D_F03\시계열 data\가공`을 예로 선택합니다. **실측 CSV 3개 선택**으로 `runtime_samples.csv`, `runtime_program_executions.csv`, `machining_telemetry.csv`를 직접 선택할 수도 있습니다.
+2. 실측 작업번호를 확인하고 **실측 전처리 시작**을 누릅니다. 전처리에 사용하는 NC 원본은 서버의 `data/<작업번호>/nc data`에 있어야 합니다. 예측에서 선택한 NC와 같은 버전으로 준비합니다.
+3. 동일한 작업번호와 공정 경로·파일명으로 `run_4` 예측과 비교합니다. **실측 Target CSV 다운로드**는 비교 가능한 예측이 없어도 사용할 수 있습니다. 결과는 열린 탭에 유지됩니다.
+
 ## 사내 웹 접속
 
 관리자가 사내 전용 HTTPS 주소에 인증과 접근 제한을 설정하고, 아래 예를 해당 주소의 기존 웹 서버 설정에 적용합니다. 이 예는 웹 서버와 예측 프로그램이 같은 장비에서 실행되는 경우입니다.
 
 ```nginx
 location / {
-    client_max_body_size 256m;
+    client_max_body_size 768m;
     proxy_read_timeout 600s;
     proxy_pass http://127.0.0.1:8002;
 }
 ```
 
-사내 주소의 첫 화면과 `/api/predict`가 같은 예측 서버로 전달됩니다. 접속이 허용된 사용자는 발급된 주소를 브라우저에서 엽니다.
+사내 주소의 첫 화면과 `/api/predict`, `/api/actual`이 같은 예측 서버로 전달됩니다. 실측 요청은 파일당 최대 256 MiB인 세 CSV를 한 번에 보내므로 프록시의 업로드 제한도 그에 맞춰 설정합니다.

@@ -113,7 +113,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
       <span class="badge good" id="comparison-badge">저장된 검증 결과</span>
     </header>
     <section class="panel source" aria-labelledby="compare-source-title">
-      <div class="topline" style="padding:0"><h2 id="compare-source-title">비교 데이터</h2><span class="badge">서버 미연결</span></div>
+      <div class="topline" style="padding:0"><h2 id="compare-source-title">비교 데이터</h2></div>
       <div class="source-row">
         <div class="source-info">
           <strong id="compare-work"></strong>
@@ -121,9 +121,23 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
         </div>
         <div class="controls">
           <button type="button" id="actual-folder-btn">실측 폴더 선택</button>
+          <button type="button" id="actual-files-btn">실측 CSV 3개 선택</button>
         </div>
       </div>
       <input id="actual-folder" type="file" webkitdirectory multiple hidden>
+      <input id="actual-files" type="file" accept=".csv" multiple hidden>
+      <p class="support admin-hint">폴더 예시: <code>D:\toolpath\data\26M4230D_F03\시계열 data\가공</code>의 <strong>가공</strong> 폴더를 선택하세요.</p>
+      <p class="support admin-hint">필수 파일: <code>runtime_samples.csv</code>, <code>runtime_program_executions.csv</code>, <code>machining_telemetry.csv</code></p>
+      <section class="prediction-run" aria-label="실측 전처리">
+        <p class="support" id="actual-selection"></p>
+        <form id="actual-form" class="controls">
+          <label for="actual-work-order">실측 작업번호</label>
+          <input id="actual-work-order" class="comparison-search" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,79}" required placeholder="예: 26M4230D_F03">
+          <button id="actual-start" class="primary" type="submit" disabled>실측 전처리 시작</button>
+          <button id="actual-download" type="button" disabled>실측 Target CSV 다운로드</button>
+        </form>
+        <p id="actual-status" class="support admin-hint" role="status"></p>
+      </section>
     </section>
     <section class="stats" aria-label="실측 비교 요약">
       <article class="panel stat"><span>비교 가능</span><strong id="compare-matched">0개</strong><span class="support">예측값과 실측값 보유</span></article>
@@ -220,8 +234,8 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
     </header>
     <section class="panel source admin-model" aria-labelledby="admin-active-title">
       <div class="source-row" style="margin-top:0">
-        <div><h2 id="admin-active-title">현재 적용 모델</h2><p class="support" id="admin-active-meta"></p></div>
-        <strong class="badge good" id="admin-active-version"></strong>
+        <div><h2 id="admin-active-title">현재 예측 서버 모델</h2><p class="support" id="admin-active-meta"></p></div>
+        <strong class="badge pending" id="admin-active-version" role="status"></strong>
       </div>
     </section>
     <section class="panel results admin-section" aria-labelledby="admin-versions-title">
@@ -277,7 +291,8 @@ const trainingSample = Array.from({length:70}, (_,index) => {
   return {process,name,path:process + "/" + name,seconds,actual};
 });
 const reviewSelections = new Map();
-let actualFolder = null;
+const actualNames = ["runtime_samples.csv","runtime_program_executions.csv","machining_telemetry.csv"];
+let actualSelection = null, actualResult = null, actualBusy = false;
 const screenTitles = {prediction:"가동시간 예측", comparison:"실측 비교", training:"추가 학습", management:"관리"};
 const trainingDemo = {
   target:"run_seconds_total", existing:120, validation:30,
@@ -332,7 +347,6 @@ function loadSelectedWork() {
       ({name,process,path:process + "/" + name,seconds:null,state:"unavailable",reason:"저장 결과 없음"})),
   ];
   initialTotal = summarize(programs).total;
-  actualFolder = null;
   reviewSelections.clear();
   trainingRun = null;
   byId("process").value = byId("state").value = "";
@@ -377,7 +391,7 @@ function registerFiles(files, replace) {
       localWorkOrder = "";
       byId("local-work-order").value = /^\d{2}M\d{4}[A-Z]_F\d+$/i.test(root) ? root : "";
       source = selectedFolder ? folders.open + " · " + selectedFolder : folders.added;
-      actualFolder = trainingRun = null;
+      trainingRun = null;
       reviewSelections.clear();
     }
     predictionRun = null;
@@ -440,7 +454,7 @@ function renderPredictionProgress() {
 
 // 확인한 작업번호로 대기 파일 또는 실패 파일만 순차 처리한다.
 async function startPrediction(retry) {
-  if (predictionRun?.running) return;
+  if (predictionRun?.running || actualBusy) return;
   const workInput = byId("local-work-order");
   const work = workInput.value.trim();
   if (!work) {
@@ -514,8 +528,8 @@ function render(message) {
   byId("local-work-context").textContent = "작업번호 · " + (localWorkOrder || "확인 대기");
   for (const id of ["folder-btn","file-btn","work-reload-btn"]) byId(id).disabled = running;
   workInput.disabled = running || uploads.some(row => row.seconds !== null);
-  byId("prediction-start").disabled = running || !stats.pending || !workInput.value.trim();
-  byId("prediction-retry").disabled = running || !stats.failed || !workInput.value.trim();
+  byId("prediction-start").disabled = actualBusy || running || !stats.pending || !workInput.value.trim();
+  byId("prediction-retry").disabled = actualBusy || running || !stats.failed || !workInput.value.trim();
   if (hasUploads) {
     const size = uploads.reduce((total,row) => total + row.file.size,0);
     byId("selection-summary").textContent = (selectedFolder || "개별 파일 선택") + " · .H " + uploads.length +
@@ -600,6 +614,7 @@ function render(message) {
   byId("detail").textContent = "전체 " + programs.length + "개 · 저장 결과 없음 " + stats.unavailable +
     "개 · 실패 " + stats.failed + "개 · 예측 대기 " + stats.pending + "개.";
   if (message) byId("notice").textContent = message;
+  if (!byId("comparison").hidden) renderComparison();
 }
 
 // 보고서에 현재 포함된 프로그램과 미처리 건수를 담는다.
@@ -675,7 +690,12 @@ function workbook(rows, name = "예측 결과") {
 
 // 파일을 브라우저에서 생성하여 다운로드한다.
 function saveWorkbook(rows, filename, name) {
-  const url = URL.createObjectURL(workbook(rows, name));
+  saveBlob(workbook(rows, name),filename);
+}
+
+// 브라우저에 생성된 파일을 내려받는다.
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
   const link = element("a");
   link.href = url;
   link.download = filename;
@@ -711,15 +731,86 @@ function printReport() {
   window.print();
 }
 
+// 공정 경로와 파일명을 서버의 프로그램 식별자 규칙에 맞춘다.
+function comparisonKey(path) {
+  return path.normalize("NFC").replaceAll("\\","/").split("/").map(part => part.trim()).filter(Boolean).join("/").toLowerCase();
+}
+
+// 필수 파일 세 개를 확인하고 전처리 전까지 브라우저에 보관한다.
+function selectActualFiles(files, folder) {
+  if (actualBusy || !files.length) return;
+  const selected = actualNames.map(name => files.filter(file => file.name.toLowerCase() === name));
+  const invalid = selected.flatMap((matches,index) => matches.length !== 1 || !matches[0].size
+    ? [actualNames[index] + (matches.length > 1 ? " 중복" : matches.length ? " 빈 파일" : " 누락")] : []);
+  const input = byId("actual-work-order");
+  if (!input.value && localWorkOrder) input.value = localWorkOrder;
+  else if (!input.value && source === folders.saved) input.value = comparisonSnapshot.work;
+  const name = folder ? (files[0].webkitRelativePath || "").split("/")[0] || "선택 폴더" : "CSV 직접 선택";
+  actualSelection = invalid.length ? null : {name, files:selected.map(matches => matches[0])};
+  byId("actual-selection").textContent = name + " · " + (invalid.length ? invalid.join(" · ") :
+    actualSelection.files.map(file => file.name + " (" + (file.size / 1048576).toFixed(2) + " MiB)").join(" · "));
+  byId("actual-status").textContent = invalid.length ? "필수 파일을 다시 선택하세요." : "파일 3개와 작업번호를 확인한 뒤 전처리를 시작하세요.";
+  renderComparison();
+}
+
+// 확인한 작업의 원본 로그를 서버에서 전처리한다.
+async function prepareActual() {
+  if (actualBusy || predictionRun?.running || !actualSelection) return;
+  const work = byId("actual-work-order").value.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(work)) return;
+  const {name,files} = actualSelection;
+  const status = byId("actual-status");
+  actualBusy = true;
+  byId("prediction-start").disabled = byId("prediction-retry").disabled = true;
+  status.textContent = "로그 전송 및 실측 전처리 중입니다. 비교 화면에서 기다려 주세요.";
+  renderComparison();
+  try {
+    if (location.protocol === "file:") throw new Error("예측 서버 주소에서 페이지를 열어 주세요.");
+    const response = await fetch("/api/actual", {
+      method:"POST",
+      headers:{"Content-Type":"application/octet-stream","X-Work-Order":work,
+        "X-Actual-Sizes":files.map(file => file.size).join(",")},
+      body:new Blob(files),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "서버 응답 오류 (" + response.status + ")");
+    if (data.work_order !== work || !Array.isArray(data.targets) || typeof data.csv !== "string" || !data.filename) {
+      throw new Error("서버가 유효한 실측 결과를 반환하지 않았습니다.");
+    }
+    actualResult = {...data,name};
+    const counts = data.review_counts || {};
+    status.textContent = work + " 전처리 완료 · 실측 확정 " + data.targets.length + "개 · 보류 " +
+      (counts.pending || 0) + "개 · 제외 " + (counts.excluded || 0) + "개";
+  } catch (error) {
+    status.textContent = "실측 전처리 실패 · " + error.message +
+      (actualResult ? " · 이전 완료 결과 (" + actualResult.work_order + ")를 표시합니다." : "");
+  } finally {
+    actualBusy = false;
+    render();
+  }
+}
+
 // 같은 작업의 예측·실측을 대조하고 신규 학습 포함 여부를 계산한다.
 function getComparisonRows() {
-  return programs.map(program => {
-    const actual = program.actual ?? null;
+  const actuals = new Map((actualResult?.targets || []).map(row => [comparisonKey(row.program_id),Number(row.run_minutes_total) * 60]));
+  const reviews = new Map((actualResult?.reviews || []).map(row => [comparisonKey(row.program_id),row]));
+  const uploaded = programs.filter(row => row.uploaded);
+  const comparable = actualResult ? (actualResult.work_order.toUpperCase() === localWorkOrder.toUpperCase() ? [...uploaded] : []) : programs;
+  const known = new Set(comparable.map(row => comparisonKey(row.path)));
+  for (const target of actualResult?.targets || []) {
+    if (known.has(comparisonKey(target.program_id))) continue;
+    comparable.push({path:target.program_id,name:target.program_file,process:target.program_id.split("/").slice(0,-1).join("/"),seconds:null});
+  }
+  return comparable.map(program => {
+    const key = comparisonKey(program.path);
+    const actual = actualResult ? actuals.get(key) ?? null : program.actual ?? null;
+    const review = reviews.get(key);
     const difference = program.seconds === null || actual === null ? null : program.seconds - actual;
     const outlier = difference !== null && Math.abs(difference) >= 600;
     return {...program, actual, difference, outlier,
-      training: isDemoWork() && !program.existingTraining && difference !== null && (reviewSelections.get(program.path) ?? !outlier),
-      comparisonStatus: difference === null ? (actual === null ? "실측 대기" : "예측 대기") :
+      training: !actualResult && isDemoWork() && !program.existingTraining && difference !== null && (reviewSelections.get(program.path) ?? !outlier),
+      reviewReason: review?.reason,
+      comparisonStatus: difference === null ? (actual === null ? (review ? (review.status === "pending" ? "실측 보류" : "실측 제외") : "실측 대기") : "예측 대기") :
         outlier ? "오차 확인 필요" : "매칭 완료"};
   });
 }
@@ -731,19 +822,27 @@ function renderComparison() {
   const counts = {matched:matched.length, unmatched:rows.length - matched.length,
     outliers:matched.filter(row => row.outlier).length, included:matched.filter(row => row.training).length};
   for (const [key,value] of Object.entries(counts)) byId("compare-" + key).textContent = value + "개";
-  const demo = isDemoWork();
+  const demo = !actualResult && isDemoWork();
   const badge = byId("comparison-badge");
-  badge.textContent = source === folders.saved ? "저장된 검증 결과" :
+  badge.textContent = actualResult ? "업로드 실측 결과" : source === folders.saved ? "저장된 검증 결과" :
     source === folders.example ? "시연용 가상 데이터" : "실측 연결 대기";
-  badge.className = "badge " + (source === folders.saved ? "good" : "pending");
-  byId("compare-work").textContent = source + " · NC " + rows.length + "개";
-  byId("compare-source").textContent = actualFolder ? actualFolder.name + " · CSV " + actualFolder.csvCount + "개 확인 · 실측 파싱 대기" :
+  badge.className = "badge " + (actualResult || source === folders.saved ? "good" : "pending");
+  byId("actual-folder-btn").disabled = byId("actual-files-btn").disabled = byId("actual-work-order").disabled = actualBusy;
+  byId("actual-start").disabled = actualBusy || Boolean(predictionRun?.running) || !actualSelection ||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(byId("actual-work-order").value.trim());
+  byId("actual-download").disabled = !actualResult;
+  byId("compare-work").textContent = (actualResult ? "실측 작업번호 " + actualResult.work_order : source) + " · 프로그램 " + rows.length + "개";
+  byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개 · Model 2 run_4 예측과 비교" :
     source === folders.example ? "시연용 가상 예측·실측시간" :
     source === folders.saved ? "작업번호 단위 교차검증(Group K-fold) 예측값과 저장된 실측값" : "실측 데이터 연결 대기";
   byId("compare-totals").textContent = matched.length ? "비교 가능 " + matched.length + "개 기준 · 예측 합계 " +
     duration(matched.reduce((total,row) => total + row.seconds,0)) + " · 실측 합계 " +
-    duration(matched.reduce((total,row) => total + row.actual,0)) : "";
-  byId("compare-notice").textContent = demo ? "비교 가능한 프로그램의 신규 학습 포함 여부를 선택할 수 있습니다." :
+    duration(matched.reduce((total,row) => total + row.actual,0)) : actualResult ? "비교 가능한 예측·실측 쌍 0개" : "";
+  byId("compare-notice").textContent = actualResult
+    ? (actualResult.work_order.toUpperCase() !== localWorkOrder.toUpperCase()
+      ? "같은 작업번호로 NC 예측을 시작하면 실측과 연결됩니다. 실측 Target은 지금 다운로드할 수 있습니다."
+      : "작업번호와 공정 경로·파일명이 일치하는 프로그램끼리 비교합니다.")
+    : demo ? "비교 가능한 프로그램의 신규 학습 포함 여부를 선택할 수 있습니다." :
     "기존 학습에 포함된 프로그램은 신규 학습 대상에서 제외됩니다.";
 
   const filter = byId("compare-filter").value;
@@ -763,6 +862,7 @@ function renderComparison() {
   for (const item of shown) {
     const row = element("tr"), name = element("td",item.name);
     if (item.path !== item.name) name.append(element("small",item.path));
+    if (item.reviewReason) name.append(element("small",item.reviewReason));
     const diff = item.difference;
     const delta = diff === null ? "—" : (diff > 0 ? "+" : diff < 0 ? "−" : "") + duration(Math.abs(diff));
     const state = element("td");
@@ -798,16 +898,17 @@ function renderComparison() {
 // 비교값과 현재 학습 검토 결정을 전체 행으로 저장한다.
 function downloadComparison() {
   const rows = getComparisonRows();
-  const demo = isDemoWork();
+  const demo = !actualResult && isDemoWork();
   saveWorkbook([
-    [demo ? "실측 비교 · 시연용 가상 데이터" : "실측 비교 · Group K-fold 저장 결과"],["작업",source],
-    ["예측 기준",demo ? "run_seconds_total" : "run_minutes_total (저장값을 초로 환산)"],
+    [actualResult ? "실측 비교 · Model 2 run_4" : demo ? "실측 비교 · 시연용 가상 데이터" : "실측 비교 · Group K-fold 저장 결과"],
+    ["작업",actualResult ? actualResult.work_order : source],
+    ["예측 기준",demo ? "run_seconds_total" : "run_minutes_total (초로 환산)"],
     ["차이","예측 − 실측"],[],
     ["공정","프로그램","상대 경로","예측 (초)","실측 (초)","차이 (초)","비교 상태","학습 포함"],
     ...rows.map(row => [row.process,row.name,row.path,row.seconds ?? "",row.actual ?? "",
       row.difference ?? "",row.comparisonStatus,row.existingTraining ? "기존 학습 포함" :
-        row.difference === null ? "" : row.training ? "포함" : "제외"]),
-  ],"가동시간_실측_비교_" + byId("work-order").value + ".xlsx","실측 비교");
+        actualResult || row.difference === null ? "" : row.training ? "포함" : "제외"]),
+  ],"가동시간_실측_비교_" + (actualResult?.work_order || byId("work-order").value) + ".xlsx","실측 비교");
   byId("compare-notice").textContent = "비교표와 현재 학습 포함 여부를 엑셀에 담았습니다.";
 }
 
@@ -966,7 +1067,30 @@ function registerDemoModel(run) {
   if (!byId("management").hidden) renderManagement();
 }
 
-// 관리 화면의 현재 모델과 버전별 메타데이터를 표시한다.
+// 관리 화면에 들어올 때 예측 서버에서 실제 모델 정보를 조회한다.
+async function refreshActiveModel() {
+  const version = byId("admin-active-version"), meta = byId("admin-active-meta");
+  version.className = "badge pending";
+  version.textContent = "조회 중";
+  meta.textContent = "";
+  try {
+    if (location.protocol === "file:") throw new Error("예측 서버 주소에서 페이지를 열어 주세요.");
+    const response = await fetch("/api/model", {cache:"no-store", signal:AbortSignal.timeout(10000)});
+    const model = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(model.error || "서버 응답 오류 (" + response.status + ")");
+    if (!model.model_name || !model.version) throw new Error("서버 응답에 모델 버전 정보가 없습니다.");
+    version.className = "badge good";
+    version.textContent = model.model_name + " · " + model.version;
+    meta.textContent = [model.algorithm, model.include_process ? "공정 변수 포함" : "공정 변수 제외",
+      "학습 기준 " + model.target, "학습 데이터 " + model.training_rows + "행"].join(" · ");
+  } catch (error) {
+    version.className = "badge bad";
+    version.textContent = "모델 확인 불가";
+    meta.textContent = error.message;
+  }
+}
+
+// 저장된 검증 및 데모 기록을 버전 목록에 표시한다.
 function renderManagement() {
   const demo = trainingDemo, candidate = adminState.candidate, rows = byId("admin-versions");
   const demoWork = isDemoWork();
@@ -975,8 +1099,6 @@ function renderManagement() {
   badge.className = "badge " + (demoWork ? "pending" : "good");
   rows.replaceChildren();
   if (!demoWork) {
-    byId("admin-active-version").textContent = "Model 2 · run_1";
-    byId("admin-active-meta").textContent = "선형 보정 + ExtraTrees · 공정 변수 제외 · 학습 기준 run_minutes_total";
     for (const [mode,result] of Object.entries(comparisonSnapshot.metrics)) {
       const row = element("tr");
       row.append(element("td","Model 2 · run_1"),element("td",snapshotNames[mode] + " (" + result.folds + "분할)"),
@@ -984,17 +1106,15 @@ function renderManagement() {
         element("td",snapshotNumber.format(result.wape) + "%","num"),element("td","—"));
       rows.append(row);
     }
-    byId("admin-model-note").textContent = "전체 작업번호 4개 · 프로그램 262개 교차검증 기준";
+    byId("admin-model-note").textContent = "run_1 저장 검증 기록 · 작업번호 4개 · 프로그램 262개";
     return;
   }
-  byId("admin-active-version").textContent = adminState.active + " · 데모 적용";
-  byId("admin-active-meta").textContent = "학습 기준 " + demo.target + " · 검증 " + demo.validation + "건(예시)";
   for (const version of [demo.currentVersion,demo.candidateVersion]) {
     const isCandidate = version === demo.candidateVersion;
     if (isCandidate && !candidate) continue;
     const active = version === adminState.active;
     const identity = element("td",version);
-    identity.append(element("small",active ? "현재 적용" : isCandidate ? "검토 가능" : "이전 모델"));
+    identity.append(element("small",active ? "데모 적용 중" : isCandidate ? "검토 가능" : "이전 모델"));
     const record = element("td",isCandidate ? candidate.work : "예시 기준 모델");
     if (isCandidate) record.append(element("small",candidate.date));
     const action = element("td","—");
@@ -1074,7 +1194,10 @@ function showScreen() {
   if (display === "prediction") render();
   if (display === "comparison") renderComparison();
   if (display === "training") renderTraining();
-  if (display === "management") renderManagement();
+  if (display === "management") {
+    renderManagement();
+    refreshActiveModel();
+  }
   showAdminHints();
 }
 
@@ -1093,23 +1216,25 @@ byId("work-reload-btn").onclick = () => {
 };
 byId("local-work-order").oninput = () => {
   const hasWork = Boolean(byId("local-work-order").value.trim());
-  byId("prediction-start").disabled = !hasWork || !programs.some(row => row.uploaded && row.state === "pending");
-  byId("prediction-retry").disabled = !hasWork || !programs.some(row => row.uploaded && row.state === "failed");
+  byId("prediction-start").disabled = actualBusy || !hasWork || !programs.some(row => row.uploaded && row.state === "pending");
+  byId("prediction-retry").disabled = actualBusy || !hasWork || !programs.some(row => row.uploaded && row.state === "failed");
 };
 byId("prediction-form").onsubmit = event => { event.preventDefault(); startPrediction(false); };
 byId("prediction-retry").onclick = () => startPrediction(true);
 byId("export-xlsx").onclick = downloadWorkbook;
 byId("export-pdf").onclick = printReport;
 byId("actual-folder-btn").onclick = () => byId("actual-folder").click();
-byId("actual-folder").onchange = event => {
-  const files = [...event.target.files];
-  if (files.length) {
-    actualFolder = {name:files[0].webkitRelativePath.split("/")[0] || "선택한 폴더",
-      csvCount:files.filter(file => /\.csv$/i.test(file.name)).length};
-    renderComparison();
-    byId("compare-notice").textContent = actualFolder.csvCount ? "선택한 폴더의 파일 목록을 확인했습니다. 비교표에는 저장된 실측값이 표시됩니다." : "선택한 폴더에서 CSV 파일을 찾지 못했습니다.";
-  }
-  event.target.value = "";
+byId("actual-files-btn").onclick = () => byId("actual-files").click();
+for (const id of ["actual-folder","actual-files"]) {
+  byId(id).onchange = event => {
+    selectActualFiles([...event.target.files],id === "actual-folder");
+    event.target.value = "";
+  };
+}
+byId("actual-work-order").oninput = renderComparison;
+byId("actual-form").onsubmit = event => { event.preventDefault(); prepareActual(); };
+byId("actual-download").onclick = () => {
+  if (actualResult) saveBlob(new Blob(["\uFEFF",actualResult.csv],{type:"text/csv;charset=utf-8"}),actualResult.filename);
 };
 byId("compare-filter").onchange = byId("compare-sort").onchange = renderComparison;
 byId("compare-search").oninput = renderComparison;

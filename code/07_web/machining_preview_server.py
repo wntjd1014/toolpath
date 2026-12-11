@@ -40,6 +40,7 @@ from common.nc_block_rows import to_float
 from nc_parse_structured import parse_folder
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
+from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
 
 
 def nc_path(encoded_path):
@@ -57,6 +58,17 @@ def nc_path(encoded_path):
     return path
 
 
+def save_upload(stream, length, destination):
+    """Copy exactly one declared file body to disk in bounded chunks."""
+    with destination.open("wb") as file:
+        while length:
+            chunk = stream.read(min(length, 1024 * 1024))
+            if not chunk:
+                raise ValueError("파일 전송이 중간에 끊겼습니다.")
+            file.write(chunk)
+            length -= len(chunk)
+
+
 def preprocess_upload(stream, length, path):
     """Save one upload temporarily, then compute the existing Model 2 inputs."""
     with TemporaryDirectory(prefix="machining-preview-") as temporary:
@@ -64,14 +76,7 @@ def preprocess_upload(stream, length, path):
         source_root, parsed_root = root / "input", root / "parsed"
         source = source_root / path
         source.parent.mkdir(parents=True)
-        with source.open("wb") as file:
-            remaining = length
-            while remaining:
-                chunk = stream.read(min(remaining, 1024 * 1024))
-                if not chunk:
-                    raise ValueError("파일 전송이 중간에 끊겼습니다.")
-                file.write(chunk)
-                remaining -= len(chunk)
+        save_upload(stream, length, source)
 
         if parse_folder(source_root, parsed_root):
             raise ValueError("NC 파일을 파싱하지 못했습니다.")
@@ -134,8 +139,26 @@ class PreviewHandler(BaseHTTPRequestHandler):
     """Serve the preview and predict one upload per request."""
 
     def do_GET(self):
-        """Return the original HTML for the preview route."""
-        if self.path.partition("?")[0] != "/":
+        """Serve the preview page or report the model used for prediction."""
+        route = self.path.partition("?")[0]
+        if route == "/api/model":
+            try:
+                model = load_model()
+                info = {
+                    "model_name": "Model 2",
+                    "version": MODEL_PATH.parent.name,
+                    "algorithm": "선형 보정 + ExtraTrees",
+                    "include_process": any(name.startswith("process_folder=") for name in model["features"]),
+                    "target": model["target_column"],
+                    "training_rows": model["rows"],
+                }
+            except Exception as exc:
+                self.log_error("Model metadata unavailable: %r", exc)
+                self.send_json(503, {"error": "예측 모델을 불러오지 못했습니다."})
+                return
+            self.send_json(200, info)
+            return
+        if route != "/":
             self.send_error(404)
             return
 
@@ -149,7 +172,11 @@ class PreviewHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Read an NC file body and return the Model 2 prediction as JSON."""
-        if self.path.partition("?")[0] != "/api/predict":
+        route = self.path.partition("?")[0]
+        if route == "/api/actual":
+            self.receive_actual()
+            return
+        if route != "/api/predict":
             self.send_error(404)
             return
 
@@ -182,6 +209,48 @@ class PreviewHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self.log_error("NC prediction failed: %r", exc)
             self.send_json(500, {"error": "NC 전처리 또는 모델 예측 중 오류가 발생했습니다."})
+        else:
+            self.send_json(200, result)
+        finally:
+            UPLOAD_LOCK.release()
+
+    def receive_actual(self):
+        """Receive the three logs in fixed order and return the reviewed target."""
+        if self.headers.get_content_type() != "application/octet-stream":
+            self.send_json(415, {"error": "실측 로그 세 파일을 바이너리로 보내 주세요."})
+            return
+        try:
+            work_order = self.headers.get("X-Work-Order", "").strip()
+            actual_paths(WORK_ROOT, work_order)
+            lengths = [int(value) for value in self.headers.get("X-Actual-Sizes", "").split(",")]
+            if len(lengths) != len(ACTUAL_FILES) or any(size <= 0 for size in lengths):
+                raise ValueError("비어 있지 않은 필수 CSV 세 파일이 필요합니다.")
+            if sum(lengths) != int(self.headers.get("Content-Length", "0")):
+                raise ValueError("CSV 파일 크기와 요청 크기가 일치하지 않습니다.")
+        except ValueError as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        if any(size > MAX_UPLOAD_BYTES for size in lengths):
+            self.send_json(413, {"error": "실측 CSV는 파일당 최대 256 MiB입니다."})
+            return
+        if not UPLOAD_LOCK.acquire(blocking=False):
+            self.send_json(503, {"error": "다른 작업을 처리 중입니다. 완료 후 다시 시도해 주세요."})
+            return
+        try:
+            self.connection.settimeout(30)
+            with TemporaryDirectory(prefix="machining-actual-") as temporary:
+                root = Path(temporary)
+                for name, size in zip(ACTUAL_FILES, lengths):
+                    save_upload(self.rfile, size, root / name)
+                result = build_actual_target(WORK_ROOT, work_order, root)
+        except TimeoutError:
+            self.send_json(408, {"error": "파일 전송 시간이 초과됐습니다."})
+        except ValueError as exc:
+            self.log_error("Actual preprocessing rejected: %s", exc)
+            self.send_json(422, {"error": str(exc)})
+        except Exception as exc:
+            self.log_error("Actual preprocessing failed: %r", exc)
+            self.send_json(500, {"error": "실측 로그 전처리에 실패했습니다. 서버 로그를 확인해 주세요."})
         else:
             self.send_json(200, result)
         finally:
