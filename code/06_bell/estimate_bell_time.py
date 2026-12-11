@@ -5,6 +5,7 @@ r"""기존 NC 파싱 결과에서 작업번호별 XYZ 이동시간을 추정하�
 여러 작업번호: --work-order 뒤에 작업번호를 공백으로 구분해 입력
 명령별 예측시간도 저장: --work-order에 --write-block-details 추가
 일부 프로그램만 검증: --program-id "3축정삭/SS44.H" 추가
+공정 폴더만 실행: --work-order 26M2270D_F03 --process-folder "B+15 정삭"
 출력: 프로젝트의 analysis/bell_test/<작업번호>/run_###/estimate 아래에 비교·통계 CSV 저장
 단일 파일 실행: --blocks에 *_nc_blocks.csv 지정. 실측 회차가 없어 드웰은 미확인 처리한다.
 --blocks-out으로 이동 전용 상세 출력 가능.
@@ -48,12 +49,15 @@ COMPARISON_FIELDS = (
     "program_id", "actual_run_minutes", "bell_xyz_minutes", "error_minutes",
     "absolute_error_pct", "status", "process_folder", "bell_feed_minutes", "bell_rapid_minutes",
     "event_minutes", "estimated_total_minutes", "dwell_status",
+    "planned_segments", "zero_boundary_segments", "zero_boundary_pct",
 )
 STATISTICS_FIELDS = (
     "scope", "process_folder", "actual_run_minutes_sum", "bell_xyz_minutes_sum",
     "total_error_minutes", "total_error_pct", "mae_minutes", "wape_pct", "mape_pct",
     "compared_count", "program_count", "missing_target_count",
     "event_minutes_sum", "estimated_total_minutes_sum",
+    "planned_segments", "zero_boundary_segments", "zero_boundary_pct",
+    "selection",
 )
 
 
@@ -313,6 +317,17 @@ def boundary_speeds(segments):
 
 def profile(segment, v0, v1):
     """시작·종료 속도를 만족하는 최고속도와 가속·정속·감속 시간을 구한다."""
+    if v0 == v1 == 0.0:
+        # 대칭 전환거리 L = peak * bell_time(0, peak). 두 제약을 각각 역산한다.
+        peak = min(
+            segment.limit,
+            math.sqrt(segment.length * segment.a / 1.875),
+            (segment.length * math.sqrt(segment.j / JERK_FACTOR)) ** (2 / 3),
+        )
+        ramp = bell_time(0.0, peak, segment.a, segment.j)
+        ramp_distance = 0.5 * peak * ramp
+        cruise = max(0.0, segment.length - 2 * ramp_distance) / peak
+        return peak, ramp, cruise, ramp, ramp_distance, ramp_distance
     distance = partial(transition_distance, a=segment.a, j=segment.j)
     minimum_peak = max(v0, v1)
     if distance(v0, v1) > segment.length + EPS:
@@ -376,6 +391,7 @@ def estimate(segments, output):
     speeds = boundary_speeds(segments)
     totals = {"feed": 0.0, "rapid": 0.0}
     elapsed = 0.0
+    zero_boundary_segments = 0
     writer = csv.writer(output) if output is not None else None
     if writer is not None:
         writer.writerow((
@@ -384,13 +400,14 @@ def estimate(segments, output):
         ))
     for i, segment in enumerate(segments):
         v0, v1 = speeds[i:i+2]
+        zero_boundary_segments += v0 == v1 == 0.0
         model = profile(segment, v0, v1)
         seconds = sum(model[1:4])
         if writer is not None:
             write_detail(writer, segment, model, v0, v1, elapsed)
         totals["rapid" if segment.rapid else "feed"] += seconds
         elapsed += seconds
-    return totals, elapsed
+    return totals, elapsed, zero_boundary_segments
 
 
 def normalize_id(value):
@@ -460,9 +477,9 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
         raise ValueError(f"파싱 파일명과 내부 프로그램명이 일치하지 않습니다: {blocks_path}")
     if blocks_out:
         with blocks_out.open("x", encoding="utf-8-sig", newline="") as file:
-            totals, elapsed = estimate(segments, file)
+            totals, elapsed, zero_boundary_segments = estimate(segments, file)
     else:
-        totals, elapsed = estimate(segments, None)
+        totals, elapsed, zero_boundary_segments = estimate(segments, None)
     return {
         "program_file": program,
         "estimated_xyz_seconds": elapsed,
@@ -477,6 +494,8 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
         "rapid_seconds": totals["rapid"],
         "calculated_blocks": valid_count,
         "planned_segments": len(segments),
+        "zero_boundary_segments": zero_boundary_segments,
+        "zero_boundary_pct": 100 * zero_boundary_segments / len(segments),
         "skipped_blocks": skipped,
         "non_motion_events_not_timed": excluded_events,
     }
@@ -491,6 +510,7 @@ def program_comparison(work_order, key, program, target, tolerance, blocks_out=N
         "program_file": file_name, "status": "missing_parsed" if target else "missing_target",
         "bell_xyz_minutes": None, "actual_run_minutes": target[1] if target else None,
         "event_minutes": None, "estimated_total_minutes": None, "dwell_status": "",
+        "planned_segments": None, "zero_boundary_segments": None, "zero_boundary_pct": None,
         "error_minutes": None, "absolute_error_minutes": None, "absolute_error_pct": None,
         "bell_feed_minutes": None, "bell_rapid_minutes": None, "calculated_blocks": None,
         "skipped_blocks": "", "non_motion_events_not_timed": "", "note": "",
@@ -516,6 +536,9 @@ def program_comparison(work_order, key, program, target, tolerance, blocks_out=N
         bell_rapid_minutes=estimate_row["rapid_seconds"] / 60, calculated_blocks=estimate_row["calculated_blocks"],
         skipped_blocks=json.dumps(estimate_row["skipped_blocks"], ensure_ascii=False),
         non_motion_events_not_timed=json.dumps(estimate_row["non_motion_events_not_timed"], ensure_ascii=False),
+        planned_segments=estimate_row["planned_segments"],
+        zero_boundary_segments=estimate_row["zero_boundary_segments"],
+        zero_boundary_pct=estimate_row["zero_boundary_pct"],
     )
     if target:
         actual = target[1]
@@ -536,6 +559,8 @@ def summarize(rows, work_order, scope, process, selection):
     error_sum = math.fsum(row["error_minutes"] for row in pairs) if pairs else None
     abs_sum = math.fsum(row["absolute_error_minutes"] for row in pairs) if pairs else None
     ape = [row["absolute_error_pct"] for row in pairs if row["absolute_error_pct"] is not None]
+    planned = sum(row["planned_segments"] or 0 for row in rows)
+    zero = sum(row["zero_boundary_segments"] or 0 for row in rows)
     return {
         "work_order": work_order, "selection": selection, "scope": scope, "process_folder": process,
         "program_count": len(rows), "compared_count": n,
@@ -549,6 +574,8 @@ def summarize(rows, work_order, scope, process, selection):
         "bell_xyz_minutes_sum": predicted, "actual_run_minutes_sum": actual,
         "event_minutes_sum": math.fsum(row["event_minutes"] for row in pairs) if pairs else None,
         "estimated_total_minutes_sum": math.fsum(row["estimated_total_minutes"] for row in pairs) if pairs else None,
+        "planned_segments": planned, "zero_boundary_segments": zero,
+        "zero_boundary_pct": 100 * zero / planned if planned else None,
         "total_error_minutes": error_sum, "total_error_pct": error_sum / actual * 100 if actual else None,
         "mae_minutes": abs_sum / n if n else None,
         "mape_pct": math.fsum(ape) / len(ape) if ape else None,
@@ -606,13 +633,19 @@ def program_weight(program):
         return 1
 
 
-def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids, *, write_block_details=False):
+def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids, *,
+                   write_block_details=False, process_folder=None):
     """작업번호의 프로그램 비교표와 작업번호·공정 통계를 생성한다."""
     started = perf_counter()
     programs = find_programs(analysis_root / work_order / "nc data")
     target_path = analysis_root / "targets" / f"reviewed_program_target_{work_order}.csv"
     targets = read_targets(target_path, work_order)
     keys = set(programs) | set(targets)
+    if process_folder is not None:
+        prefix = normalize_id(process_folder)
+        keys = {key for key in keys if prefix and key.startswith(prefix + "/")}
+        if not keys:
+            raise ValueError(f"파싱·실측 목록에 없는 공정 폴더: {process_folder}")
     if selected_ids:
         if unknown := selected_ids - keys:
             raise ValueError(f"파싱·실측 목록에 없는 프로그램: {', '.join(sorted(unknown))}")
@@ -652,7 +685,9 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
         groups = defaultdict(list)
         for row in rows:
             groups[row["process_folder"]].append(row)
-        selection = "selected_programs" if selected_ids else "full_work_order"
+        selection = "selected_process" if process_folder is not None else (
+            "selected_programs" if selected_ids else "full_work_order"
+        )
         stats = [summarize(rows, work_order, "work_order", "", selection)]
         stats.extend(summarize(group, work_order, "process", process, selection)
                      for process, group in sorted(groups.items()))
@@ -673,7 +708,9 @@ def main():
     source.add_argument("--blocks", type=Path, help="단일 프로그램의 *_nc_blocks.csv")
     parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_ROOT)
     parser.add_argument("--output-root", type=Path, help="기본값: --analysis-root 아래 bell_test")
-    parser.add_argument("--program-id", action="append", help="미리보기할 공정경로/프로그램명, 반복 지정 가능")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--program-id", action="append", help="미리보기할 공정경로/프로그램명, 반복 지정 가능")
+    selection.add_argument("--process-folder", help="nc data 기준 공정 폴더 상대경로. 하위 프로그램을 모두 계산")
     parser.add_argument("--events", type=Path, help="단일 프로그램의 이벤트 CSV")
     parser.add_argument("--blocks-out", type=Path, help="단일 프로그램의 상세 블록 CSV")
     parser.add_argument("--write-block-details", action="store_true",
@@ -687,18 +724,18 @@ def main():
     if args.work_order:
         if args.events or args.blocks_out:
             parser.error("--events와 --blocks-out은 --blocks에만 사용합니다.")
-        if args.program_id and len(args.work_order) != 1:
-            parser.error("--program-id는 작업번호가 한 개일 때 사용할 수 있습니다.")
+        if (args.program_id or args.process_folder is not None) and len(args.work_order) != 1:
+            parser.error("--program-id와 --process-folder는 작업번호가 한 개일 때 사용할 수 있습니다.")
         output_root = args.output_root or args.analysis_root / "bell_test"
         for work_order in args.work_order:
             if not re.fullmatch(r"[A-Za-z0-9_-]+", work_order):
                 parser.error(f"유효하지 않은 작업번호: {work_order}")
             run_work_order(args.analysis_root, output_root, work_order, tolerance,
                            {normalize_id(value) for value in args.program_id or ()},
-                           write_block_details=args.write_block_details)
+                           write_block_details=args.write_block_details, process_folder=args.process_folder)
         return
-    if args.program_id or args.write_block_details:
-        parser.error("--program-id와 --write-block-details는 --work-order와 함께 사용합니다.")
+    if args.program_id or args.process_folder is not None or args.write_block_details:
+        parser.error("--program-id, --process-folder, --write-block-details는 --work-order와 함께 사용합니다.")
     result = estimate_program(args.blocks, tolerance, args.events, args.blocks_out)
     result.update(
         scope="explicit_linear_xyz_motion", feed_override_percent=100,

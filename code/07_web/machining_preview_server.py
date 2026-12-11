@@ -8,12 +8,13 @@ import os
 import pickle
 import re
 import sys
+import time
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import numpy as np
 
@@ -37,10 +38,12 @@ for directory in ("code", "code/01_nc", "code/03_build", "code/05_model/model2")
 from build_program_features import build_program_features
 from common.model2_training import TIME_FEATURE, aggregate_feed_time, cached_feed_time_minutes
 from common.nc_block_rows import to_float
+from common.program_ids import normalize_program_id
 from nc_parse_structured import parse_folder
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
 from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
+from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, create_job, snapshot
 
 
 def nc_path(encoded_path):
@@ -150,12 +153,83 @@ def predict_upload(stream, length, path):
     return {**result, "status": "predicted", "predicted_seconds": seconds}
 
 
+def run_job(job, indices):
+    """Process staged inputs serially and publish recoverable results."""
+    with UPLOAD_LOCK:
+        with JOB_LOCK:
+            job.update(state="running", started=time.time(), error="")
+        root = Path(job["temp"].name)
+        try:
+            if job["kind"] == "actual":
+                result = build_actual_target(WORK_ROOT, job["work_order"], root)
+                try:
+                    with MODEL_PATH.with_name("cv_predictions.csv").open(encoding="utf-8-sig", newline="") as source:
+                        rows = [row for row in csv.DictReader(source)
+                                if row["process_mode"] == "with_process" and row["validation"] == "kfold"]
+                    if len(rows) != load_model()["rows"]:
+                        raise ValueError("Model training keys do not match the loaded model")
+                    result["existing_training_ids"] = [
+                        normalize_program_id(row["program_id"]) for row in rows
+                        if row["work_order"].casefold() == job["work_order"].casefold()
+                    ]
+                except (OSError, ValueError, KeyError, csv.Error):
+                    result["existing_training_ids"] = None
+                with JOB_LOCK:
+                    job.update(result=result, processed=1, succeeded=1)
+            else:
+                for index in indices:
+                    row = job["files"][index]
+                    started = time.time()
+                    with JOB_LOCK:
+                        job.update(current=row["path"], file_started=started)
+                    try:
+                        with (root / str(index)).open("rb") as source:
+                            seconds = predict_upload(source, row["size"], Path(row["path"]))["predicted_seconds"]
+                    except Exception as exc:
+                        print(f"Queued prediction failed: {exc!r}", file=sys.stderr, flush=True)
+                        with JOB_LOCK:
+                            row.update(state="failed", reason=str(exc) if isinstance(exc, ValueError) else "NC 전처리 또는 예측 실패")
+                    else:
+                        with JOB_LOCK:
+                            row.update(state="included", seconds=seconds, reason="")
+                            job["succeeded"] += 1
+                            job["success_bytes"] += row["size"]
+                            job["success_seconds"] += time.time() - started
+                    with JOB_LOCK:
+                        job["processed"] += 1
+                        job["remaining_bytes"] -= row["size"]
+        except Exception as exc:
+            print(f"Queued job failed: {exc!r}", file=sys.stderr, flush=True)
+            with JOB_LOCK:
+                job["error"] = str(exc) if isinstance(exc, ValueError) else "전처리에 실패했습니다. 서버 로그를 확인하세요."
+        finally:
+            with JOB_LOCK:
+                now = time.time()
+                job.update(state="failed" if job["error"] else "done", current="", finished=now, updated=now)
+                if job["kind"] == "actual" or all(row["state"] == "included" for row in job["files"]):
+                    temp, job["temp"] = job["temp"], None
+                else:
+                    temp = None
+            if temp:
+                temp.cleanup()
+
+
 class PreviewHandler(BaseHTTPRequestHandler):
     """Serve the preview and predict one upload per request."""
 
     def do_GET(self):
         """Serve the preview page or report the model used for prediction."""
         route = self.path.partition("?")[0]
+        lookup = re.fullmatch(r"/api/jobs/([a-f0-9]{32})", route)
+        if lookup:
+            with JOB_LOCK:
+                job = JOBS.get(lookup[1])
+                data = snapshot(job) if job else None
+            if data:
+                self.send_json(200, data)
+            else:
+                self.send_json(404, {"error": "서버 작업 기록을 찾지 못했습니다."})
+            return
         if route == "/api/model":
             try:
                 model = load_model()
@@ -189,6 +263,13 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         """Read an NC file body and return the Model 2 prediction as JSON."""
         route = self.path.partition("?")[0]
+        if route == "/api/jobs":
+            self.create_browser_job()
+            return
+        action = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(start|retry|[0-9]{1,4})", route)
+        if action:
+            self.handle_job_action(*action.groups())
+            return
         if route == "/api/actual":
             self.receive_actual()
             return
@@ -229,6 +310,100 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.send_json(200, result)
         finally:
             UPLOAD_LOCK.release()
+
+    def create_browser_job(self):
+        """Validate a small manifest before reserving a queued job."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1024 * 1024:
+                raise ValueError("작업 목록 크기가 올바르지 않습니다.")
+            self.connection.settimeout(30)
+            data = json.loads(self.rfile.read(length))
+            work, kind, files = data["work_order"], data["kind"], data["files"]
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", work):
+                raise ValueError("작업번호에는 영문, 숫자, 밑줄, 하이픈만 사용할 수 있습니다.")
+            if kind not in {"prediction", "actual"} or not isinstance(files, list) or not 0 < len(files) <= 2000:
+                raise ValueError("작업 유형 또는 파일 개수가 올바르지 않습니다.")
+            if kind == "actual":
+                actual_paths(WORK_ROOT, work)
+                if [file["path"] for file in files] != list(ACTUAL_FILES):
+                    raise ValueError("필수 실측 CSV 세 파일을 확인하세요.")
+            rows = []
+            for file in files:
+                path, size = file["path"], file["size"]
+                if type(size) is not int or size <= 0:
+                    raise ValueError("빈 파일은 처리할 수 없습니다.")
+                if size > MAX_UPLOAD_BYTES:
+                    self.send_json(413, {"error": "파일당 최대 256 MiB입니다."})
+                    return
+                if kind == "prediction":
+                    path = nc_path(quote(path)).as_posix()
+                rows.append({"path": path, "size": size, "state": "pending", "seconds": None, "reason": ""})
+            if len({row["path"].casefold() for row in rows}) != len(rows):
+                raise ValueError("동일한 경로가 작업 목록에 포함되어 있습니다.")
+        except TimeoutError:
+            self.send_json(408, {"error": "작업 목록 전송 시간이 초과됐습니다."})
+            return
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            message = str(exc) if type(exc) is ValueError else "작업번호와 파일 목록을 확인하세요."
+            self.send_json(400, {"error": message})
+            return
+        job = create_job(work, kind, rows)
+        if job is None:
+            self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다. 관리자에게 문의하세요."})
+        else:
+            self.send_json(201, snapshot(job))
+
+    def handle_job_action(self, job_id, action):
+        """Stage one body or submit a completed upload to the single worker."""
+        with JOB_LOCK:
+            job = JOBS.get(job_id)
+            if not job:
+                self.send_json(404, {"error": "서버 작업 기록을 찾지 못했습니다."})
+                return
+            rows = job["files"]
+            if action in {"start", "retry"}:
+                if action == "start":
+                    indices = list(range(len(rows))) if job["state"] == "uploading" and len(job["received"]) == len(rows) else []
+                else:
+                    indices = [i for i, row in enumerate(rows) if row["state"] == "failed"] if job["state"] == "done" else []
+                if not indices:
+                    self.send_json(409, {"error": "파일 업로드 완료 또는 이전 처리 결과를 확인하세요."})
+                    return
+                for index in indices:
+                    rows[index].update(state="pending", reason="")
+                job.update(state="queued", count=len(indices) if job["kind"] == "prediction" else 1,
+                           started=None, finished=None, processed=0, succeeded=0, success_seconds=0,
+                           success_bytes=0, remaining_bytes=sum(rows[i]["size"] for i in indices), file_started=None)
+                WORKER.submit(run_job, job, indices)
+                self.send_json(202, snapshot(job))
+                return
+            index = int(action)
+            if job["state"] != "uploading" or index >= len(rows) or index in job["receiving"] or index in job["received"]:
+                self.send_json(409, {"error": "이미 전송했거나 유효하지 않은 파일입니다."})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if length != rows[index]["size"]:
+                self.send_json(400, {"error": "선택한 파일과 전송 크기가 일치하지 않습니다."})
+                return
+            job["receiving"].add(index)
+        try:
+            self.connection.settimeout(30)
+            dest = Path(job["temp"].name) / (rows[index]["path"] if job["kind"] == "actual" else str(index))
+            save_upload(self.rfile, length, dest)
+            with JOB_LOCK:
+                job["received"].add(index)
+        except (TimeoutError, ValueError, OSError):
+            self.send_json(400, {"error": "파일 전송을 완료하지 못했습니다. 같은 파일을 다시 선택하세요."})
+            return
+        finally:
+            with JOB_LOCK:
+                job["receiving"].discard(index)
+                job["updated"] = time.time()
+        self.send_json(200, snapshot(job))
 
     def receive_actual(self):
         """Receive the three logs in fixed order and return the reviewed target."""
