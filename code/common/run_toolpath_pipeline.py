@@ -472,7 +472,7 @@ def build_linear_model2_stages(work_root: Path) -> list[Stage]:
         phase="model",
         scope="global",
         output_members=(
-            Path("config.json"), Path("metrics.csv"), Path("cv_predictions.csv"),
+            Path("metrics.csv"), Path("cv_predictions.csv"),
             Path("model2_performance_metrics.json"),
             *(Path(f"{LINEAR_MODEL_NAME}_{mode}.pkl") for mode in PROCESS_MODES),
         ),

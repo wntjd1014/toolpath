@@ -6,7 +6,7 @@
 python3 -B code/07_web/machining_preview_server.py --port 8002
 ```
 
-스크립트는 배치 위치에서 프로젝트 루트를 찾습니다. 코드와 모델이 다른 프로젝트 루트에 있으면 실행할 때 `TOOLPATH_WORK_ROOT`를 지정합니다. 화면 파일은 스크립트와 같은 폴더에서 읽습니다. 예측에 사용하는 모델은 `analysis/model2/models/linear_residual_262/run_4/linear_residual_extra_trees_with_process.pkl`입니다.
+스크립트는 배치 위치에서 프로젝트 루트를 찾습니다. 코드와 모델이 다른 프로젝트 루트에 있으면 실행할 때 `TOOLPATH_WORK_ROOT`를 지정합니다. 화면 파일은 스크립트와 같은 폴더에서 읽습니다. 예측에 사용하는 모델은 `analysis/model2/models/linear_residual_262/run_5/linear_residual_extra_trees_with_process.pkl`입니다.
 
 ## 가공 시간 예측 화면
 
@@ -23,9 +23,9 @@ python3 -B code/07_web/machining_preview_server.py --port 8002
 
 1. **실측 폴더 선택**에서 `D:\toolpath\data\26M4230D_F03\시계열 data\가공`을 예로 선택합니다. **실측 CSV 3개 선택**으로 `runtime_samples.csv`, `runtime_program_executions.csv`, `machining_telemetry.csv`를 직접 선택할 수도 있습니다.
 2. 실측 작업번호를 확인하고 **실측 전처리 시작**을 누릅니다. 전처리에 사용하는 NC 원본은 서버의 `data/<작업번호>/nc data`에 있어야 합니다. 예측에서 선택한 NC와 같은 버전으로 준비합니다.
-3. 동일한 작업번호와 공정 경로·파일명으로 `run_4` 예측과 비교합니다. 경로 구분자와 대소문자는 통일합니다. 상위 공정 경로가 빠졌으면 서버의 NC 원본 목록에서 후보가 하나일 때만 연결합니다. 후보가 여러 개면 해당 공정이 포함된 `nc data` 폴더를 선택합니다. **실측 Target CSV 다운로드**는 비교 가능한 예측이 없어도 사용할 수 있습니다.
+3. 동일한 작업번호와 공정 경로·파일명으로 `run_5` 예측과 비교합니다. 경로 구분자와 대소문자는 통일합니다. 상위 공정 경로가 빠졌으면 서버의 NC 원본 목록에서 후보가 하나일 때만 연결합니다. 후보가 여러 개면 해당 공정이 포함된 `nc data` 폴더를 선택합니다. **실측 Target CSV 다운로드**는 비교 가능한 예측이 없어도 사용할 수 있습니다.
 
-**추가 학습 후보 검토**는 확정 실측값에서 `run_4` 기존 학습에 쓰인 프로그램을 제외하고 선택한 후보를 엑셀로 내보냅니다. 실제 학습은 별도로 실행합니다. 기존 학습 목록을 확인하려면 모델 폴더에 `cv_predictions.csv`도 배치합니다.
+**추가 학습 후보 검토**는 확정 실측값에서 `run_5` 기존 학습에 쓰인 프로그램을 제외하고 선택한 후보를 엑셀로 내보냅니다. 실제 학습은 별도로 실행합니다. 기존 학습 목록을 확인하려면 모델 폴더에 `cv_predictions.csv`도 배치합니다.
 
 관리 화면의 현재 모델 정보는 같은 실행 폴더의 `metrics.csv`에서 사용 중인 모델의 일반 K-fold WAPE를 읽어 표시합니다.
 

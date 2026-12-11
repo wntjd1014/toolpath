@@ -17,7 +17,6 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 from dataclasses import dataclass, field
-from functools import partial
 import json
 import math
 from pathlib import Path
@@ -328,19 +327,37 @@ def profile(segment, v0, v1):
         ramp_distance = 0.5 * peak * ramp
         cruise = max(0.0, segment.length - 2 * ramp_distance) / peak
         return peak, ramp, cruise, ramp, ramp_distance, ramp_distance
-    distance = partial(transition_distance, a=segment.a, j=segment.j)
     minimum_peak = max(v0, v1)
-    if distance(v0, v1) > segment.length + EPS:
+    length = segment.length
+    a, j = segment.a, segment.j
+    if transition_distance(v0, v1, a, j) > length + EPS:
         raise ValueError("블록 경계 속도를 연결하기에 이동거리가 부족합니다.")
-    peak = largest_feasible(
-        minimum_peak, segment.limit, segment.length,
-        lambda v: distance(v0, v) + distance(v, v1),
-        speed_tolerance=SPEED_ABS_TOL_MM_S,
-    )
-    up = bell_time(v0, peak, segment.a, segment.j)
-    down = bell_time(peak, v1, segment.a, segment.j)
-    up_distance, down_distance = distance(v0, peak), distance(peak, v1)
-    cruise = max(0.0, segment.length - up_distance - down_distance) / peak
+    accel_factor = 1.875 / a
+    jerk_factor = JERK_FACTOR / j
+
+    def required_distance(speed):
+        """최고속도 후보에 필요한 가속·감속 거리를 계산한다."""
+        rise, fall = speed - v0, speed - v1
+        return (
+            (speed + v0) * 0.5 * max(accel_factor * rise, math.sqrt(jerk_factor * rise))
+            + (speed + v1) * 0.5 * max(accel_factor * fall, math.sqrt(jerk_factor * fall))
+        )
+
+    peak = segment.limit
+    if required_distance(peak) > length:
+        # 양쪽 전환의 거리 하한을 이용해 최고속도 탐색 상한을 좁힌다.
+        time_bound = length / (minimum_peak + 0.5 * (v0 + v1))
+        speed_bound = minimum_peak + min(time_bound / accel_factor, time_bound**2 / jerk_factor)
+        high = min(peak, math.nextafter(speed_bound, math.inf))
+        peak = largest_feasible(
+            minimum_peak, high, length, required_distance,
+            speed_tolerance=SPEED_ABS_TOL_MM_S,
+        )
+    up = bell_time(v0, peak, a, j)
+    down = bell_time(peak, v1, a, j)
+    up_distance = (v0 + peak) * 0.5 * up
+    down_distance = (peak + v1) * 0.5 * down
+    cruise = max(0.0, length - up_distance - down_distance) / peak
     return peak, up, cruise, down, up_distance, down_distance
 
 

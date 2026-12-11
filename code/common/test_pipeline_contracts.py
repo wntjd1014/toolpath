@@ -1164,6 +1164,8 @@ class PipelinePathTests(unittest.TestCase):
                 [root / ANALYSIS_DIR_NAME / "model2/models/linear_residual_262/run_N"],
             )
             self.assertIn(Path("linear_residual_extra_trees_without_process.pkl"), stage.output_members)
+            self.assertIn(Path("model2_performance_metrics.json"), stage.output_members)
+            self.assertNotIn(Path("config.json"), stage.output_members)
             self.assertEqual(environment["TOOLPATH_WORK_ROOT"], str(root.resolve()))
 
     def test_dataset_argument_is_optional(self):

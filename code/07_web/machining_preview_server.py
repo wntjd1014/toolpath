@@ -25,7 +25,7 @@ WORK_ROOT = Path(os.environ.get(
     "TOOLPATH_WORK_ROOT", Path(__file__).resolve().parents[2]
 )).expanduser().resolve()
 HTML_PATH = Path(__file__).with_name("machining-time-preview.html")
-MODEL_PATH = (WORK_ROOT / "analysis/model2/models/linear_residual_262/run_4"
+MODEL_PATH = (WORK_ROOT / "analysis/model2/models/linear_residual_262/run_5"
               / "linear_residual_extra_trees_with_process.pkl")
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 UPLOAD_LOCK = Lock()
@@ -43,7 +43,7 @@ from nc_parse_structured import parse_folder
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
 from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
-from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, create_job, snapshot
+from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
 
 
 def nc_path(encoded_path):
@@ -206,6 +206,7 @@ def run_job(job, indices):
             with JOB_LOCK:
                 now = time.time()
                 job.update(state="failed" if job["error"] else "done", current="", finished=now, updated=now)
+                job.pop("append_start", None)
                 if job["kind"] == "actual" or all(row["state"] == "included" for row in job["files"]):
                     temp, job["temp"] = job["temp"], None
                 else:
@@ -266,6 +267,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if route == "/api/jobs":
             self.create_browser_job()
             return
+        append = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/append", route)
+        if append:
+            self.create_browser_job(append[1])
+            return
         action = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(start|retry|[0-9]{1,4})", route)
         if action:
             self.handle_job_action(*action.groups())
@@ -311,7 +316,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         finally:
             UPLOAD_LOCK.release()
 
-    def create_browser_job(self):
+    def create_browser_job(self, append_to=None):
         """Validate a small manifest before reserving a queued job."""
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -324,6 +329,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 raise ValueError("작업번호에는 영문, 숫자, 밑줄, 하이픈만 사용할 수 있습니다.")
             if kind not in {"prediction", "actual"} or not isinstance(files, list) or not 0 < len(files) <= 2000:
                 raise ValueError("작업 유형 또는 파일 개수가 올바르지 않습니다.")
+            if append_to and kind != "prediction":
+                raise ValueError("예측 작업에만 프로그램을 추가할 수 있습니다.")
             if kind == "actual":
                 actual_paths(WORK_ROOT, work)
                 if [file["path"] for file in files] != list(ACTUAL_FILES):
@@ -348,6 +355,22 @@ class PreviewHandler(BaseHTTPRequestHandler):
             message = str(exc) if type(exc) is ValueError else "작업번호와 파일 목록을 확인하세요."
             self.send_json(400, {"error": message})
             return
+        if append_to:
+            with JOB_LOCK:
+                job = JOBS.get(append_to)
+                if not job or job["kind"] != kind or job["work_order"] != work:
+                    self.send_json(404, {"error": "같은 작업번호의 예측 기록을 찾지 못했습니다."})
+                    return
+                try:
+                    indices = append_prediction(job, rows)
+                except ValueError as exc:
+                    self.send_json(409, {"error": str(exc)})
+                    return
+                if indices is not None:
+                    self.send_json(200, {**snapshot(job), "upload_indices": indices})
+                    return
+            self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다. 관리자에게 문의하세요."})
+            return
         job = create_job(work, kind, rows)
         if job is None:
             self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다. 관리자에게 문의하세요."})
@@ -364,7 +387,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
             rows = job["files"]
             if action in {"start", "retry"}:
                 if action == "start":
-                    indices = list(range(len(rows))) if job["state"] == "uploading" and len(job["received"]) == len(rows) else []
+                    indices = list(range(job.get("append_start", 0), len(rows)))
+                    if job["state"] != "uploading" or not job["received"].issuperset(indices):
+                        indices = []
                 else:
                     indices = [i for i, row in enumerate(rows) if row["state"] == "failed"] if job["state"] == "done" else []
                 if not indices:

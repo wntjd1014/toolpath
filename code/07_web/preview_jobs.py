@@ -15,6 +15,12 @@ MAX_STAGED_BYTES = 4 * 1024 ** 3
 EXPIRY_SECONDS = 24 * 60 * 60
 
 
+def bytes_reserved():
+    """Count file reservations backed by active temporary directories."""
+    return sum(row["size"] for job in JOBS.values() if job["temp"]
+               for row in job["files"][job["stage_start"]:])
+
+
 def create_job(work, kind, files):
     """Reserve a private temporary directory and a browser job identifier."""
     with LOCK:
@@ -26,16 +32,44 @@ def create_job(work, kind, files):
             temp = JOBS.pop(key)["temp"]
             if temp:
                 temp.cleanup()
-        reserved = sum(file["size"] for job in JOBS.values() if job["temp"] for file in job["files"])
-        if len(JOBS) >= MAX_JOBS or reserved + sum(file["size"] for file in files) > MAX_STAGED_BYTES:
+        if len(JOBS) >= MAX_JOBS or bytes_reserved() + sum(file["size"] for file in files) > MAX_STAGED_BYTES:
             return None
         job = {"id": uuid4().hex, "work_order": work, "kind": kind, "state": "uploading",
                "files": files, "received": set(), "receiving": set(), "updated": now,
                "started": None, "finished": None, "current": "", "processed": 0, "count": len(files),
                "succeeded": 0, "success_seconds": 0, "success_bytes": 0, "remaining_bytes": 0,
-               "file_started": None, "result": None, "error": "", "temp": TemporaryDirectory(prefix="preview-job-")}
+               "file_started": None, "result": None, "error": "", "stage_start": 0,
+               "temp": TemporaryDirectory(prefix="preview-job-")}
         JOBS[job["id"]] = job
         return job
+
+
+def append_prediction(job, files):
+    """Reserve new input positions or resume an interrupted append."""
+    existing = job["files"]
+    if job["state"] == "uploading" and "append_start" in job:
+        pending = {row["path"].casefold(): (index, row["size"])
+                   for index, row in enumerate(existing) if index >= job["append_start"]}
+        matches = [pending.get(row["path"].casefold()) for row in files]
+        if all(match and match[1] == row["size"] for match, row in zip(matches, files)):
+            job["updated"] = time.time()
+            return [match[0] for match in matches]
+        raise ValueError("전송 중인 추가 파일을 다시 선택한 뒤 예측을 시작하세요.")
+    if job["state"] != "done":
+        raise ValueError("현재 작업의 예측이 끝난 뒤 파일을 추가하세요.")
+    paths = {row["path"].casefold() for row in existing}
+    if any(row["path"].casefold() in paths for row in files):
+        raise ValueError("이미 등록한 경로가 포함되어 있습니다.")
+    if len(existing) + len(files) > 2000:
+        raise ValueError("한 작업에 최대 2,000개 파일을 등록할 수 있습니다.")
+    if bytes_reserved() + sum(row["size"] for row in files) > MAX_STAGED_BYTES:
+        return None
+    start = len(existing)
+    if job["temp"] is None:
+        job.update(temp=TemporaryDirectory(prefix="preview-job-"), stage_start=start)
+    existing.extend(files)
+    job.update(state="uploading", append_start=start, updated=time.time())
+    return list(range(start, len(existing)))
 
 
 def snapshot(job):
@@ -44,4 +78,4 @@ def snapshot(job):
         keys = ("id", "work_order", "kind", "state", "started", "finished", "current", "processed", "count",
                 "succeeded", "success_seconds", "success_bytes", "remaining_bytes", "file_started", "result", "error")
         return {**{key: job[key] for key in keys}, "files": [dict(file) for file in job["files"]],
-                "received": sorted(job["received"]), "now": time.time()}
+                "received": sorted(job["received"]), "append_start": job.get("append_start"), "now": time.time()}

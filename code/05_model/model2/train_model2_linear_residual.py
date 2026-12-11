@@ -143,73 +143,74 @@ def evaluate(process_mode, features, matrix, metadata, actual, feed, rapid, spli
     return scores, estimates
 
 
-def write_performance_report(output, model, scores, work_orders, config):
-    """대표 검증 결과와 실제 학습 설정을 한 JSON 파일로 저장한다."""
-    score = next(
-        score for score in scores
-        if score["process_mode"] == PRIMARY_PROCESS_MODE and score["validation"] == PRIMARY_VALIDATION
-    )
-    features = model["features"]
+def write_performance_report(output, models, scores, work_orders, config):
+    """학습 설정과 공정 모드별 교차검증 결과를 한 JSON 파일로 저장한다."""
+    model = models[PRIMARY_PROCESS_MODE]
     tree_params = model["tree_model"].get_params()
     execution_params = {name: tree_params.pop(name) for name in ("n_jobs", "verbose")}
     report = {
         "metadata": {
             "model_name": "Model 2",
             "model_version": f"{training.LINEAR_RUN_FOLDER}/{output.name}",
-            "algorithm": score["model"],
+            "algorithm": MODEL_NAME,
             "scikit_learn_version": sklearn_version,
-            "evaluation_stage": "pre_deployment_validation",
             "prediction_unit": "work_order × program_id",
             "target_column": model["target_column"],
             "output_column": "predicted_minutes",
             "time_unit": "minutes",
             "minimum_predicted_minutes": MINIMUM_PREDICTED_MINUTES,
-            "training_data": {
-                "dataset_version": Path(config["analysis_root"]).name,
-                "program_count": model["rows"],
-                "work_orders": sorted(work_orders),
+        },
+        "training": {
+            "dataset_version": Path(config["analysis_root"]).name,
+            "program_count": model["rows"],
+            "work_orders": sorted(work_orders),
+            "datasets": config["datasets"],
+            "analysis_root": config["analysis_root"],
+            "feed_time_cache": config["feed_time_cache"],
+            "missing_feature_policy": config["missing_feature_policy"],
+        },
+        "validation": {
+            "evaluation_stage": "pre_deployment_validation",
+            "fold_count_by_method": config["validation_folds"],
+            "random_state": config["seed"],
+            "fold_source": "current_training_datasets",
+        },
+        "features": {
+            "primary_process_mode": PRIMARY_PROCESS_MODE,
+            **{mode: fitted["features"] for mode, fitted in models.items()},
+        },
+        "model_components": {
+            "baseline": {
+                "feed_time_feature": model["time_feature"],
+                "zero_feed_time_when_no_blocks_can_be_timed": True,
             },
-            "validation": {
-                "method": score["validation"],
-                "folds": score["folds"],
-                "random_state": config["seed"],
+            "rapid_movement_adjustment": {
+                "estimator": "HuberRegressor",
+                "hyperparameters": model["rapid_hyperparameters"],
+                "weight": model["rapid_weight"],
+                "distance_scale_mm": model["rapid_distance_scale_mm"],
             },
-            "inputs": {
-                "include_process_feature": False,
-                "feature_count": len(features),
-                "feature_order": features,
+            "linear_residual_adjustment": {
+                "estimator": type(model["linear_model"]).__name__,
+                "features": model["size_features"],
+                "scaling": type(model["size_scaler"]).__name__,
+                "hyperparameters": model["linear_model"].get_params(),
             },
-            "model_components": {
-                "baseline": {
-                    "feed_time_feature": model["time_feature"],
-                    "zero_feed_time_when_no_blocks_can_be_timed": True,
-                },
-                "rapid_movement_adjustment": {
-                    "estimator": "HuberRegressor",
-                    "hyperparameters": model["rapid_hyperparameters"],
-                    "weight": model["rapid_weight"],
-                    "distance_scale_mm": model["rapid_distance_scale_mm"],
-                },
-                "linear_residual_adjustment": {
-                    "estimator": type(model["linear_model"]).__name__,
-                    "features": model["size_features"],
-                    "scaling": type(model["size_scaler"]).__name__,
-                    "hyperparameters": model["linear_model"].get_params(),
-                },
-                "tree_residual_adjustment": {
-                    "estimator": type(model["tree_model"]).__name__,
-                    "missing_value_imputation": "training_median",
-                    "all_missing_fill_value": 0,
-                    "scaling": "standardization",
-                    "hyperparameters": tree_params,
-                    "execution_parameters": execution_params,
-                },
+            "tree_residual_adjustment": {
+                "estimator": type(model["tree_model"]).__name__,
+                "missing_value_imputation": "training_median",
+                "all_missing_fill_value": 0,
+                "scaling": "standardization",
+                "hyperparameters": tree_params,
+                "execution_parameters": execution_params,
             },
         },
         "metrics": {
-            name: score[name] for name in (
-                "mae_minutes", "rmse_minutes", "mape_percent", "smape_percent", "wape_percent", "r2",
-            )
+            "primary_result": {
+                "process_mode": PRIMARY_PROCESS_MODE,
+                "validation": PRIMARY_VALIDATION,
+            },
+            "results": scores,
         },
     }
     path = output / "model2_performance_metrics.json"
@@ -253,21 +254,8 @@ def main():
     for mode, model in models.items():
         with (output / f"{MODEL_NAME}_{mode}.pkl").open("xb") as file:
             pickle.dump(model, file, protocol=pickle.HIGHEST_PROTOCOL)
-    (output / "config.json").write_text(json.dumps({
-        "model": MODEL_NAME,
-        "rows": len(actual),
-        "primary_process_mode": PRIMARY_PROCESS_MODE,
-        "size_features": SIZE_FEATURES,
-        "rapid_weight": RAPID_WEIGHT,
-        "rapid_distance_scale_mm": training.RAPID_DISTANCE_SCALE_MM,
-        "tree_criterion": CRITERION,
-        "fold_source": "current_training_datasets",
-        "feed_time_cache": config["feed_time_cache"],
-        "training_config": config,
-        "features": {mode: names for mode, (names, _) in matrices.items()},
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
     write_performance_report(
-        output, models[PRIMARY_PROCESS_MODE], scores,
+        output, models, scores,
         {row["work_order"] for row in metadata}, config,
     )
     for score in scores:

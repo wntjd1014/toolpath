@@ -349,11 +349,13 @@ function loadSelectedWork() {
 
 // 파일 목록을 먼저 준비하고, 작업자가 시작할 때까지 브라우저에 보관한다.
 function registerFiles(files, replace) {
-  if (submitting) return;
-  const newSelection = replace || Boolean(predictionJobId) || !programs.some(row => row.uploaded);
+  if (submitting || (!replace && predictionRun?.running)) return;
+  const interruptedInitialUpload = jobs[predictionJobId]?.state === "uploading" && !programs.some(row => row.pendingAppend);
+  const newSelection = replace || interruptedInitialUpload || !programs.some(row => row.uploaded);
   const incoming = [], seen = new Set(newSelection ? [] : programs.map(row => uniqueKey(row.path)));
+  const unfinished = newSelection ? [] : programs.filter(row => row.needsUpload);
   const root = replace ? (files[0]?.webkitRelativePath || "").split("/")[0] : "";
-  let unsupported = 0, duplicates = 0;
+  let unsupported = 0, duplicates = 0, restored = 0;
   for (const file of files) {
     if (!/\.h$/i.test(file.name)) { unsupported++; continue; }
     const parts = (file.webkitRelativePath || file.name).split("/");
@@ -364,6 +366,14 @@ function registerFiles(files, replace) {
     }
     const path = relative.join("/");
     const key = uniqueKey(path);
+    if (unfinished.length) {
+      const candidates = unfinished.filter(row => uniqueKey(row.name) === key && row.size === file.size);
+      if (candidates.length === 1 && !candidates[0].file) {
+        candidates[0].file = file;
+        restored++;
+      }
+      continue;
+    }
     if (seen.has(key)) { duplicates++; continue; }
     seen.add(key);
     incoming.push({name:file.name, path, process:path.includes("/") ? path.split("/").slice(0,-1).join("/") : "미지정",
@@ -381,9 +391,13 @@ function registerFiles(files, replace) {
       source = selectedFolder ? folders.open + " · " + selectedFolder : folders.added;
       reviewSelections.clear();
     }
-    predictionRun = null;
+    if (newSelection) predictionRun = null;
     programs.push(...incoming);
     byId("process").value = byId("state").value = "";
+  }
+  if (unfinished.length) {
+    render(restored + "개 파일을 다시 연결했습니다. 남은 파일을 선택한 뒤 예측을 시작하세요.");
+    return;
   }
   render("등록 " + incoming.length + "건" + (duplicates ? " · 중복 " + duplicates + "건" : "") +
     (unsupported ? " · 다른 확장자 " + unsupported + "건" : "") + (incoming.length ? " · 파일 목록과 작업번호를 확인하세요." : " · 작업 목록을 유지했습니다."));
@@ -459,8 +473,15 @@ function applyJob(data) {
   }
   predictionJobId = data.id;
   const excluded = new Set(programs.filter(row => row.state === "excluded").map(row => row.path));
-  programs = data.files.map(row => ({...row, state:row.state === "included" && excluded.has(row.path) ? "excluded" : row.state,
-    uploaded:true, name:row.path.split("/").at(-1),process:row.path.split("/").slice(0,-1).join("/") || "미지정"}));
+  const selectedFiles = new Map(programs.filter(row => row.file).map(row => [uniqueKey(row.path),row.file]));
+  const received = new Set(data.received);
+  programs = data.files.map((row,index) => {
+    const pendingAppend = data.state === "uploading" && data.append_start != null && index >= data.append_start;
+    const needsUpload = pendingAppend && !received.has(index);
+    return {...row, state:row.state === "included" && excluded.has(row.path) ? "excluded" : row.state,
+      pendingAppend, needsUpload, file:needsUpload ? selectedFiles.get(uniqueKey(row.path)) : undefined,
+      uploaded:true, name:row.path.split("/").at(-1),process:row.path.split("/").slice(0,-1).join("/") || "미지정"};
+  });
   localWorkOrder = data.work_order;
   selectedFolder = jobs[data.id].name;
   byId("local-work-order").value = localWorkOrder;
@@ -471,7 +492,9 @@ function applyJob(data) {
     started:(data.started ?? data.now)*1000, finished:data.finished ? data.finished*1000 : null,
     fileStarted:(data.file_started ?? data.now)*1000, successBytes:data.success_bytes, successSeconds:data.success_seconds,
     remainingBytes:data.remaining_bytes, serverClock:true, clockOffset:data.now*1000 - Date.now()};
-  render(data.error || (data.state === "uploading" ? "전송이 끝나지 않았습니다. NC 폴더를 다시 선택할 수 있습니다." :
+  render(data.error || (data.state === "uploading" ? (data.append_start != null ?
+    (programs.some(row => row.needsUpload) ? "전송이 끝나지 않은 추가 파일을 다시 선택하세요." : "추가 파일 전송이 완료됐습니다. 예측을 시작하세요.") :
+    "전송이 끝나지 않았습니다. NC 폴더를 다시 선택할 수 있습니다.") :
     data.state === "queued" ? "서버 처리 대기열에 등록했습니다." : data.state === "done" ? "예측 처리가 끝났습니다." : ""));
 }
 
@@ -540,23 +563,29 @@ async function openJob(id) {
 }
 
 // Stage individual files so the reverse proxy size limit applies per file.
-async function submitJob(work, kind, name, inputs) {
+async function submitJob(work, kind, name, inputs, appendTo = "") {
   if (submitting) return;
   submitting = true;
+  let appendAccepted = Boolean(appendTo && !inputs.length);
   render();
   try {
     if (location.protocol === "file:") throw new Error("예측 서버 주소에서 페이지를 열어 주세요.");
-    const staged = await jobRequest("",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({work_order:work,kind,files:inputs.map(row => ({path:row.path,size:row.file.size}))})});
-    const id = staged.id;
+    const staged = inputs.length ? await jobRequest(appendTo ? "/" + appendTo + "/append" : "",
+      {method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({work_order:work,kind,files:inputs.map(row => ({path:row.path,size:row.file.size}))})}) : null;
+    appendAccepted = Boolean(appendTo);
+    const id = appendTo || staged.id;
     jobs[id] = {work,kind,name,state:"uploading"};
     activeJob = id;
-    if (kind === "prediction") predictionJobId = "";
+    if (kind === "prediction" && !appendTo) predictionJobId = "";
     rememberJobs();
+    const received = new Set(staged?.received);
     for (const [index,row] of inputs.entries()) {
+      const uploadIndex = staged.upload_indices?.[index] ?? index;
+      if (received.has(uploadIndex)) continue;
       const status = "파일 전송 " + (index + 1) + "/" + inputs.length + " · " + row.path;
       byId(kind === "actual" ? "actual-status" : "notice").textContent = status;
-      await jobRequest("/" + id + "/" + index,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:row.file});
+      await jobRequest("/" + id + "/" + uploadIndex,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:row.file});
     }
     const result = await jobRequest("/" + id + "/start",{method:"POST"});
     jobs[id].state = result.state;
@@ -575,6 +604,7 @@ async function submitJob(work, kind, name, inputs) {
     }
     setTimeout(() => pollJob(id),0);
   } catch (error) {
+    if (appendAccepted) await pollJob(appendTo);
     const status = kind === "actual" ? "actual-upload-error" : "notice";
     byId(status).textContent = (error.status === 413 ? "파일 크기 제한 · " : error.status === 503 ? "서버 사용 중 · " : "요청 실패 · ") + error.message;
   } finally {
@@ -632,9 +662,10 @@ async function startPrediction(retry) {
     return;
   }
   const inputs = programs.filter(row => row.file && row.state === "pending");
-  if (!inputs.length) return;
+  if (programs.some(row => row.needsUpload && !row.file) ||
+      (!inputs.length && !programs.some(row => row.pendingAppend))) return;
   localWorkOrder = work;
-  await submitJob(work,"prediction",selectedFolder || "개별 파일",inputs);
+  await submitJob(work,"prediction",selectedFolder || "개별 파일",inputs,predictionJobId);
 }
 
 // 사용자 문자열을 HTML로 해석하지 않고 표와 보고서에 넣는다.
@@ -660,9 +691,14 @@ function render(message) {
   byId("local-work-context").hidden = !hasUploads;
   byId("local-work-context").textContent = "작업번호 · " + (localWorkOrder || "확인 대기");
   for (const id of ["folder-btn","file-btn","work-reload-btn","new-work-btn"]) byId(id).disabled = submitting;
+  byId("file-btn").disabled = submitting || running;
   workInput.disabled = submitting || Boolean(predictionJobId);
-  byId("prediction-start").disabled = submitting || running || !uploads.some(row => row.file && row.state === "pending") || !workInput.value.trim();
-  byId("prediction-retry").disabled = submitting || running || !stats.failed || !predictionJobId;
+  byId("prediction-start").textContent = predictionJobId ? "추가 파일 예측" : "예측 시작";
+  byId("prediction-start").disabled = submitting || running || !workInput.value.trim() ||
+    uploads.some(row => row.needsUpload && !row.file) ||
+    !uploads.some(row => row.pendingAppend || (row.file && row.state === "pending"));
+  byId("prediction-retry").disabled = submitting || running || !stats.failed || !predictionJobId ||
+    uploads.some(row => row.pendingAppend);
   if (hasUploads) {
     const size = uploads.reduce((total,row) => total + (row.file?.size ?? row.size),0);
     byId("selection-summary").textContent = (selectedFolder || "개별 파일 선택") + " · .H " + uploads.length +
@@ -700,7 +736,7 @@ function render(message) {
     return step;
   })));
   byId("prediction-model-note").textContent = hasUploads
-    ? "신규 파일 예측 · Model 2 run_4 · 공정 변수 포함 · 단일 파일 선택 시 공정 미확인"
+    ? "신규 파일 예측 · Model 2 run_5 · 공정 변수 포함 · 단일 파일 선택 시 공정 미확인"
     : saved
     ? "검증 기준 run_minutes_total · Model 2 run_1 · 공정 변수 제외"
     : "시연 데이터 · run_seconds_total";
@@ -983,7 +1019,7 @@ function renderComparison() {
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(byId("actual-work-order").value.trim());
   byId("actual-download").disabled = !actualResult;
   byId("compare-work").textContent = (actualResult ? "실측 작업번호 " + actualResult.work_order : source) + " · 프로그램 " + rows.length + "개";
-  byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개 · Model 2 run_4 예측과 비교" :
+  byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개 · Model 2 run_5 예측과 비교" :
     source === folders.example ? "시연용 가상 예측·실측시간" :
     source === folders.saved ? "작업번호 단위 교차검증(Group K-fold) 예측값과 저장된 실측값" : "실측 데이터 연결 대기";
   byId("compare-totals").textContent = matched.length ? "비교 가능 " + matched.length + "개 기준 · 예측 합계 " +
@@ -1051,7 +1087,7 @@ function downloadComparison() {
   const rows = getComparisonRows();
   const demo = !actualResult && isDemoWork();
   saveWorkbook([
-    [actualResult ? "실측 비교 · Model 2 run_4" : demo ? "실측 비교 · 시연용 가상 데이터" : "실측 비교 · Group K-fold 저장 결과"],
+    [actualResult ? "실측 비교 · Model 2 run_5" : demo ? "실측 비교 · 시연용 가상 데이터" : "실측 비교 · Group K-fold 저장 결과"],
     ["작업",actualResult ? actualResult.work_order : source],
     ["예측 기준",demo ? "run_seconds_total" : "run_minutes_total (초로 환산)"],
     ["차이","예측 − 실측"],[],
@@ -1088,7 +1124,7 @@ function renderTraining() {
   badge.className = "badge " + (demo ? "pending" : "good");
   byId("training-work").textContent = (actualResult?.work_order || source) + " · 선택 " + selected + "개";
   byId("training-plan").textContent = actualResult && !Array.isArray(actualResult.existing_training_ids)
-    ? "서버의 run_4 기존 학습 목록을 확인할 수 없습니다."
+    ? "서버의 run_5 기존 학습 목록을 확인할 수 없습니다."
     : "기존 학습 포함 " + counts.existing + "개 · 검토 대기 " + counts.unmatched + "개";
   const filter = byId("training-filter").value;
   const shown = rows.filter(row => !filter || row.trainingStatus === filter);
