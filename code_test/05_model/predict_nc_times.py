@@ -3,6 +3,7 @@
 --nc-root points to one work order's 'nc data' folder with process subfolders.
 Provide a trusted fitted Model 2 and a new output CSV path.
 Pass --model1 to include predictions from a trusted fitted Model 1.
+Pass --parse-mode csv to write and reread detailed parsing CSVs in temporary storage.
 """
 
 import argparse
@@ -10,6 +11,7 @@ import csv
 import math
 import pickle
 import sys
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 CODE_ROOT = Path(__file__).resolve().parents[1]
@@ -22,8 +24,8 @@ import numpy as np
 
 from build_nc_engineered_features import build_engineered_row, summarize_engineered_blocks
 from build_program_features import aggregate_events, summarize_basic_blocks
-from common.model2_training import TIME_FEATURE
-from common.nc_block_rows import to_float
+from common.model2_training import TIME_FEATURE, aggregate_feed_time, cached_feed_time_minutes
+from common.nc_block_rows import aggregate_block_rows, to_float
 from common.program_ids import normalize_program_id
 from nc_parse_structured import parse_lines
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name, predict, transform_matrix
@@ -57,19 +59,42 @@ def summarize_program(path, process):
 
     with path.open(encoding="latin-1", errors="replace") as source:
         metadata = parse_lines(source, source_path=path, on_block=accept_block, on_event=events.append)
-    event_counts = aggregate_events(rows=events)
-    derived = build_engineered_row(path.name, process, engineered.send(None), event_counts["tool_call_count"])
+    return assemble_program_row(
+        path, process, metadata, basic.send(None), engineered.send(None), aggregate_events(rows=events),
+        feed_minutes, timed_blocks / eligible_blocks if eligible_blocks else "",
+    )
+
+
+def summarize_program_from_csv(path, process):
+    """Write detailed parsing CSVs and calculate features using the existing CSV readers."""
+    with TemporaryDirectory(prefix="toolpath_parse_") as folder:
+        output_dir = Path(folder)
+        with path.open(encoding="latin-1", errors="replace") as source:
+            metadata = parse_lines(source, source_path=path, output_dir=output_dir)
+        blocks = output_dir / f"{path.name}_nc_blocks.csv"
+        basic, engineered = aggregate_block_rows(blocks, summarize_basic_blocks, summarize_engineered_blocks)
+        events = aggregate_events(output_dir / f"{path.name}_nc_events.csv")
+        feed = aggregate_feed_time(blocks)
+    return assemble_program_row(
+        path, process, metadata, basic, engineered, events,
+        cached_feed_time_minutes(feed), feed["feed_time_coverage"],
+    )
+
+
+def assemble_program_row(path, process, metadata, basic, engineered, events, feed_minutes, coverage):
+    """Combine program-level features into the shared model input format."""
+    derived = build_engineered_row(path.name, process, engineered, events["tool_call_count"])
     return {
         **derived,
-        **basic.send(None),
-        **event_counts,
+        **basic,
+        **events,
         "nc_line_count": metadata["line_count"],
         "header_feed": metadata["header_feed"],
         "header_z_feed": metadata["header_z_feed"],
         "allowance": metadata["allowance"],
         "parse_unknown_count": metadata["unknown_count"],
         TIME_FEATURE: feed_minutes,
-        "feed_time_coverage": timed_blocks / eligible_blocks if eligible_blocks else "",
+        "feed_time_coverage": coverage,
     }
 
 
@@ -122,6 +147,7 @@ def main():
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--model1", type=Path, help="Optional fitted Model 1 file")
     parser.add_argument("--work-order", required=True)
+    parser.add_argument("--parse-mode", choices=("direct", "csv"), default="direct")
     args = parser.parse_args()
     if args.output.suffix.lower() != ".csv" or args.output.exists():
         parser.error("--output must be a new .csv file")
@@ -146,11 +172,12 @@ def main():
     ids = [normalize_program_id(path.relative_to(args.nc_root).as_posix()) for path in programs]
     if len(set(ids)) != len(ids):
         parser.error("Duplicate normalized program IDs under --nc-root")
+    summarize = summarize_program_from_csv if args.parse_mode == "csv" else summarize_program
     predictions = []
     for path in programs:
         relative = path.relative_to(args.nc_root)
         process = "/".join(relative.parts[:-1])
-        row = summarize_program(path, process)
+        row = summarize(path, process)
         model1_minutes, model2_minutes = predict_program(row, model1, model2)
         predictions.append({
             "work_order": args.work_order,

@@ -198,12 +198,13 @@ def parse_file():
         return parse_lines(fh)
 
 
-def parse_lines(source, *, source_path=None, on_block=None, on_event=None):
+def parse_lines(source, *, source_path=None, output_dir=None, on_block=None, on_event=None):
     """Parse in program order, sending rows to callbacks or the existing CSV outputs."""
     if (on_block is None) != (on_event is None):
         raise ValueError("Provide both block and event callbacks")
     write_csv = on_block is None
     source_path = SOURCE if source_path is None else source_path
+    output_dir = OUTPUT if output_dir is None else output_dir
     header = list(islice(source, 80))
     metadata = parse_metadata(header, source_path)
     metadata.update({"line_count": 0, "source_size_bytes": source_path.stat().st_size})
@@ -249,7 +250,7 @@ def parse_lines(source, *, source_path=None, on_block=None, on_event=None):
         if write_csv:
             def open_writer(name, fields):
                 """Open a detailed CSV and return its row writer."""
-                fh = files.enter_context((OUTPUT / name).open("w", newline="", encoding="utf-8-sig"))
+                fh = files.enter_context((output_dir / name).open("w", newline="", encoding="utf-8-sig"))
                 writer = csv.DictWriter(fh, fieldnames=fields)
                 writer.writeheader()
                 return writer.writerow
@@ -476,11 +477,11 @@ def parse_lines(source, *, source_path=None, on_block=None, on_event=None):
     if metadata["unresolved_distance_count"] and not metadata["known_distance_count"]:
         metadata["total_move_distance"] = ""
     if write_csv:
-        with (OUTPUT / "file_metadata.csv").open("w", newline="", encoding="utf-8-sig") as fh:
+        with (output_dir / "file_metadata.csv").open("w", newline="", encoding="utf-8-sig") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(metadata))
             writer.writeheader(); writer.writerow(metadata)
         for name in ("nc_blocks.csv", "nc_events.csv", "nc_unparsed.csv", "file_metadata.csv", "parse_errors.csv"):
-            (OUTPUT / name).replace(OUTPUT / f"{source_path.name}_{name}")
+            (output_dir / name).replace(output_dir / f"{source_path.name}_{name}")
     return metadata
 
 

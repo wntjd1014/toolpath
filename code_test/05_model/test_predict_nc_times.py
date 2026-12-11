@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from predict_nc_times import TIME_FEATURE, summarize_program
+from predict_nc_times import TIME_FEATURE, summarize_program, summarize_program_from_csv
 
 import nc_parse_structured as parser
 from build_program_features import build_program_features
@@ -29,6 +29,7 @@ class DirectNCFeaturesTest(unittest.TestCase):
                 "11 PLANE RESET STAY", "12 L X0 Y0 Z0", "13 L X3 FQ99", "14 END PGM Q MM",
             ]), encoding="ascii")
             actual = summarize_program(source, "pocket")
+            csv_mode = summarize_program_from_csv(source, "pocket")
             self.assertEqual(list(root.iterdir()), [root / "input"])
             parsed = root / "parsed"
             with patch.object(parser, "SOURCE", source), patch.object(parser, "OUTPUT", parsed / "pocket" / "Q"):
@@ -42,12 +43,13 @@ class DirectNCFeaturesTest(unittest.TestCase):
             feed = aggregate_feed_time(parsed / "pocket" / "Q" / "Q.H_nc_blocks.csv")
             expected[TIME_FEATURE] = cached_feed_time_minutes(feed)
             expected["feed_time_coverage"] = feed["feed_time_coverage"]
-            for key, value in expected.items():
-                got = actual[key]
-                if isinstance(got, (int, float)):
-                    self.assertTrue(math.isclose(float(value), got, rel_tol=1e-10, abs_tol=1e-10), key)
-                else:
-                    self.assertEqual(value, got, key)
+            for result in (actual, csv_mode):
+                for key, value in expected.items():
+                    got = result[key]
+                    if isinstance(got, (int, float)):
+                        self.assertTrue(math.isclose(float(value), got, rel_tol=1e-10, abs_tol=1e-10), key)
+                    else:
+                        self.assertEqual(value, got, key)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ model/all 모드의 Model 1 학습은 작업번호별 학습 CSV를 사용합니
 
 운영 예측은 --mode predict --dataset JOB --model2 <pkl> --output <csv>로 실행합니다.
 --model1을 지정하면 Model 1 예측도 추가합니다.
+--parse-mode csv를 지정하면 상세 파싱 CSV를 임시로 생성한 뒤 다시 읽어 예측합니다.
 기본 입력은 data/JOB/nc data이며 --nc-root로 바꿀 수 있습니다.
 """
 
@@ -633,6 +634,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model1", type=Path, help="Model 1 예측을 추가할 때 지정하는 학습 모델 파일")
     parser.add_argument("--model2", type=Path, help="predict 모드의 학습된 Model 2 파일")
     parser.add_argument("--output", type=Path, help="predict 모드의 새 예측 CSV 경로")
+    parser.add_argument("--parse-mode", choices=("direct", "csv"), help="predict 모드의 파싱 방식 (기본: direct)")
     args = parser.parse_args()
     if args.mode == "predict":
         missing = [flag for flag in ("dataset", "model2", "output") if not getattr(args, flag)]
@@ -640,8 +642,8 @@ def parse_args() -> argparse.Namespace:
             parser.error("predict 모드에 필요한 옵션: " + ", ".join(f"--{flag}" for flag in missing))
         if args.runtime_root is not None:
             parser.error("predict 모드에서는 --runtime-root를 사용하지 않습니다.")
-    elif any(getattr(args, flag) is not None for flag in ("nc_root", "model1", "model2", "output")):
-        parser.error("--nc-root, --model1, --model2, --output은 --mode predict에서 사용하세요.")
+    elif any(getattr(args, flag) is not None for flag in ("nc_root", "model1", "model2", "output", "parse_mode")):
+        parser.error("--nc-root, --model1, --model2, --output, --parse-mode는 --mode predict에서 사용하세요.")
     if args.runtime_root and not args.dataset:
         parser.error("--runtime-root는 --dataset으로 작업번호를 지정한 경우에만 사용하세요.")
     return args
@@ -661,6 +663,8 @@ def run_prediction(args, work_root: Path) -> int:
         ]
         if args.model1 is not None:
             command.extend(("--model1", str(args.model1.resolve())))
+        if args.parse_mode is not None:
+            command.extend(("--parse-mode", args.parse_mode))
         result = subprocess.run(command, stdin=subprocess.DEVNULL)
         if result.returncode != 0:
             print(f"예측 실패 (종료 코드 {result.returncode})", file=sys.stderr)
