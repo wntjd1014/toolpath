@@ -4,6 +4,7 @@
 Provide a trusted fitted Model 2 and a new output CSV path.
 Pass --model1 to include predictions from a trusted fitted Model 1.
 Pass --parse-mode csv to write and reread detailed parsing CSVs in temporary storage.
+Pass --workers N to read and summarize NC files in parallel (default: 1).
 """
 
 import argparse
@@ -11,6 +12,7 @@ import csv
 import math
 import pickle
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
@@ -148,7 +150,10 @@ def main():
     parser.add_argument("--model1", type=Path, help="Optional fitted Model 1 file")
     parser.add_argument("--work-order", required=True)
     parser.add_argument("--parse-mode", choices=("direct", "csv"), default="direct")
+    parser.add_argument("--workers", type=int, default=1, help="CPU processes for reading and summarizing NC files")
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
     if args.output.suffix.lower() != ".csv" or args.output.exists():
         parser.error("--output must be a new .csv file")
     programs = sorted(path for path in args.nc_root.rglob("*") if path.is_file() and path.suffix.upper() == ".H")
@@ -169,20 +174,26 @@ def main():
     if model2.get("time_feature") != TIME_FEATURE:
         parser.error("Expected a linear-residual Model 2")
 
-    ids = [normalize_program_id(path.relative_to(args.nc_root).as_posix()) for path in programs]
+    relative_paths = [path.relative_to(args.nc_root) for path in programs]
+    ids = [normalize_program_id(path.as_posix()) for path in relative_paths]
     if len(set(ids)) != len(ids):
         parser.error("Duplicate normalized program IDs under --nc-root")
     summarize = summarize_program_from_csv if args.parse_mode == "csv" else summarize_program
+    processes = ["/".join(path.parts[:-1]) for path in relative_paths]
+    workers = min(args.workers, len(programs))
+    if workers == 1:
+        rows = map(summarize, programs, processes)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            rows = list(executor.map(summarize, programs, processes))
+
     predictions = []
-    for path in programs:
-        relative = path.relative_to(args.nc_root)
-        process = "/".join(relative.parts[:-1])
-        row = summarize(path, process)
+    for relative, row in zip(relative_paths, rows, strict=True):
         model1_minutes, model2_minutes = predict_program(row, model1, model2)
         predictions.append({
             "work_order": args.work_order,
             "program_id": relative.as_posix(),
-            "program_file": path.name,
+            "program_file": relative.name,
             **({"model1_run_minutes": model1_minutes} if args.model1 is not None else {}),
             "model2_run_minutes": model2_minutes,
             TIME_FEATURE: row[TIME_FEATURE],
