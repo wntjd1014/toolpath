@@ -24,6 +24,10 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
   .training-run,.training-result{margin-top:16px}.training-run .steps{margin-top:14px}.training-run .support{margin-top:5px}.training-run #training-progress{min-height:1.4em;color:var(--muted);margin-top:8px}.training-result #training-meta{margin:12px 19px 0}.training-result #training-empty{margin:0 19px 16px}.training-result th,.training-result td{white-space:normal}.training-result .num{white-space:nowrap}.training-result .improved{color:#096357;font-weight:700}.back-link{font-size:.9rem;color:#075e57;font-weight:700;text-underline-offset:3px}.back-link:focus-visible{outline:3px solid #277db7;outline-offset:3px}
   .demo-program-list .scroll{max-height:290px}.demo-program-list thead th{position:sticky;top:0}
   .work-context{margin:24px 9px 0;min-width:0}.work-context label{display:block;margin-bottom:4px;color:#dfeaf2;font-size:.88rem;font-weight:700}.work-context select{width:100%}
+  .work-context p{color:#dfeaf2;font-size:.88rem;overflow-wrap:anywhere}
+  .prediction-run{margin-top:16px;padding-top:15px;border-top:1px solid var(--line)}
+  .prediction-run .controls{align-items:center;margin-top:9px}
+  .prediction-run progress{display:block;width:100%;height:12px;margin:10px 0;accent-color:var(--teal)}
   @media(max-width:940px){aside{flex-wrap:wrap}.work-context{margin:0}.work-context select{min-width:170px}}
   @media(max-width:940px){.shell{grid-template-columns:minmax(0,1fr)}aside{padding:13px 16px;display:flex;justify-content:space-between;gap:10px;align-items:center}.nav-label{display:none}.nav-item{padding:7px 9px}.brand{padding:0}}
 @media(max-width:610px){main{padding-top:22px}.stats{grid-template-columns:1fr 1fr;gap:8px}.panel:not(.results){padding:13px}.source-row,.topline{align-items:flex-start}}
@@ -36,8 +40,9 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
 <div class="shell">
   <aside>
     <div class="brand"><span class="mark" aria-hidden="true">NC</span> 가공 운영</div>
-    <div class="work-context"><label for="work-order">작업번호</label>
+    <div class="work-context"><label for="work-order" id="work-order-label">작업번호</label>
       <select id="work-order"><option value="DEMO-070">DEMO-070 (시연)</option><option value="26M2270D_F03">26M2270D_F03</option></select>
+      <p id="local-work-context" hidden></p>
     </div>
     <p class="nav-label">예측 도구</p>
     <nav class="screen-nav" aria-label="가공 운영 메뉴">
@@ -59,11 +64,24 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
         <div class="controls">
           <button type="button" id="folder-btn">로컬 폴더 선택</button>
           <button type="button" id="file-btn">프로그램 추가</button>
-          <button type="button" id="work-reload-btn">기본 작업 데이터 다시 불러오기</button>
+          <button type="button" id="work-reload-btn">저장된 작업 다시 열기</button>
         </div>
       </div>
       <input id="folder-input" type="file" webkitdirectory multiple hidden>
       <input id="file-input" type="file" accept=".h" multiple hidden>
+      <p class="support admin-hint">공정 하위 폴더가 들어 있는 <code>nc data</code> 폴더를 선택하세요. 예: <code>26M2270D_F03/nc data/3축정삭/SS44.H</code></p>
+      <section class="prediction-run" id="prediction-run" aria-label="예측 실행" hidden>
+        <p class="support" id="selection-summary"></p>
+        <form class="controls" id="prediction-form">
+          <label for="local-work-order">작업번호 확인</label>
+          <input class="comparison-search" id="local-work-order" type="text" maxlength="80" required placeholder="예: 26M2270D_F03">
+          <button type="submit" id="prediction-start" class="primary">예측 시작</button>
+          <button type="button" id="prediction-retry">실패 파일만 재시도</button>
+        </form>
+        <p class="support" id="prediction-progress-label" role="status"></p>
+        <progress id="prediction-progress" aria-label="이번 예측 처리 진행률" max="1" value="0"></progress>
+        <p class="support" id="prediction-timing"></p>
+      </section>
       <div class="steps" aria-label="처리 단계" id="steps"></div>
       <p class="support admin-hint" id="default-nc-hint" hidden></p>
     </section>
@@ -249,7 +267,7 @@ const statusText = {included:"포함", excluded:"제외", unavailable:"저장 �
 const trainingSampleWork = "가상 작업번호 DEMO-070";
 const folders = {saved:"작업번호 " + comparisonSnapshot.work, example:trainingSampleWork, open:"로컬 폴더", added:"로컬 프로그램"};
 let programs = [], initialTotal = 0, source = folders.example;
-let predictionQueue = Promise.resolve();
+let selectedFolder = "", localWorkOrder = "", predictionRun = null;
 const trainingSampleProcesses = ["3축정삭","그릴부 중정삭","그릴부정삭","도피부","부분보정","살제거","포켓"];
 const trainingSample = Array.from({length:70}, (_,index) => {
   const process = trainingSampleProcesses[Math.floor(index / 10)];
@@ -295,10 +313,15 @@ function summarize(items) {
 }
 
 // 공통 선택이 가상 시연 작업인지 확인한다.
-function isDemoWork() { return byId("work-order").value === "DEMO-070"; }
+function isDemoWork() { return !programs.some(row => row.uploaded) && byId("work-order").value === "DEMO-070"; }
 
 // 선택한 작업의 원본 목록과 저장 시간을 세 메뉴가 함께 사용한다.
 function loadSelectedWork() {
+  if (predictionRun?.running) return;
+  selectedFolder = localWorkOrder = "";
+  predictionRun = null;
+  byId("local-work-order").value = "";
+  programs = [];
   const demo = isDemoWork();
   source = demo ? folders.example : folders.saved;
   programs = demo ? trainingSample.map(program => ({...program,state:"included",reason:""})) : [
@@ -324,41 +347,49 @@ function loadSelectedWork() {
   showScreen();
 }
 
-// 로컬 .H 파일을 목록에 등록하고 순서대로 서버에 보낸다.
+// 파일 목록을 먼저 준비하고, 작업자가 시작할 때까지 브라우저에 보관한다.
 function registerFiles(files, replace) {
-  const incoming = [], uploads = [], seen = new Set(replace ? [] : programs.map(row => uniqueKey(row.path)));
+  if (predictionRun?.running) return;
+  const newSelection = replace || !programs.some(row => row.uploaded);
+  const incoming = [], seen = new Set(newSelection ? [] : programs.map(row => uniqueKey(row.path)));
+  const root = replace ? (files[0]?.webkitRelativePath || "").split("/")[0] : "";
   let unsupported = 0, duplicates = 0;
   for (const file of files) {
     if (!/\.h$/i.test(file.name)) { unsupported++; continue; }
     const parts = (file.webkitRelativePath || file.name).split("/");
-    const path = (replace && parts.length > 1 ? parts.slice(1) : parts).join("/");
+    let relative = replace && parts.length > 1 ? parts.slice(1) : parts;
+    if (replace && relative.length > 1 && /^nc[ _-]*data$/i.test(relative[0])) relative = relative.slice(1);
+    if (replace && relative.length === 1 && root && !/^nc[ _-]*data$|^\d{2}M\d{4}[A-Z]_F\d+$/i.test(root)) {
+      relative = [root, ...relative];
+    }
+    const path = relative.join("/");
     const key = uniqueKey(path);
     if (seen.has(key)) { duplicates++; continue; }
     seen.add(key);
     incoming.push({name:file.name, path, process:path.includes("/") ? path.split("/").slice(0,-1).join("/") : "미지정",
-      seconds:null, state:"pending", reason:"서버 예측 대기", uploaded:true});
-    uploads.push(file);
+      seconds:null, state:"pending", reason:"예측 시작 대기", uploaded:true, file});
   }
   if (incoming.length) {
-    if (replace) {
+    if (newSelection) {
       programs = [];
       initialTotal = 0;
-      source = byId("work-order").value + " · " + folders.open + " · " + (files[0].webkitRelativePath.split("/")[0] || "선택한 폴더");
-    } else if (!programs.length) {
-      source = folders.added;
+      selectedFolder = root || (replace ? "선택한 폴더" : "");
+      localWorkOrder = "";
+      byId("local-work-order").value = /^\d{2}M\d{4}[A-Z]_F\d+$/i.test(root) ? root : "";
+      source = selectedFolder ? folders.open + " · " + selectedFolder : folders.added;
+      actualFolder = trainingRun = null;
+      reviewSelections.clear();
     }
+    predictionRun = null;
     programs.push(...incoming);
     byId("process").value = byId("state").value = "";
   }
   render("등록 " + incoming.length + "건" + (duplicates ? " · 중복 " + duplicates + "건" : "") +
-    (unsupported ? " · 다른 확장자 " + unsupported + "건" : "") + (incoming.length ? " · 예측 대기로 등록했습니다." : " · 작업 목록을 유지했습니다."));
-  incoming.forEach((row, index) => {
-    predictionQueue = predictionQueue.then(() => predictProgram(row, uploads[index]));
-  });
+    (unsupported ? " · 다른 확장자 " + unsupported + "건" : "") + (incoming.length ? " · 파일 목록과 작업번호를 확인하세요." : " · 작업 목록을 유지했습니다."));
 }
 
-async function predictProgram(row, file) {
-  if (!programs.includes(row)) return;
+// 서버는 요청당 한 파일을 처리하므로 파일별 결과가 도착할 때마다 갱신한다.
+async function predictProgram(row) {
   try {
     if (location.protocol === "file:") {
       throw new Error("사내 예측 웹 주소를 브라우저에서 연 뒤 파일을 선택해 주세요.");
@@ -366,24 +397,97 @@ async function predictProgram(row, file) {
     const response = await fetch("/api/predict", {
       method:"POST",
       headers:{"Content-Type":"application/octet-stream", "X-NC-Path":encodeURIComponent(row.path)},
-      body:file,
+      body:row.file,
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "서버 응답 오류 (" + response.status + ")");
     if (result.status !== "predicted" || !Number.isFinite(result.predicted_seconds) || result.predicted_seconds < 0) {
       throw new Error("서버가 유효한 예측 시간을 반환하지 않았습니다.");
     }
-    if (!programs.includes(row)) return;
     row.seconds = result.predicted_seconds;
     row.state = "included";
     row.reason = "";
     initialTotal += row.seconds;
   } catch (error) {
-    if (!programs.includes(row)) return;
     row.state = "failed";
     row.reason = error.message;
   }
-  render(row.name + (row.state === "included" ? " · Model 2 예측 완료" : " · " + row.reason));
+}
+
+// 이번 실행의 파일 단위 진행률과 파일 크기 기반 예상 시간을 표시한다.
+function renderPredictionProgress() {
+  const run = predictionRun;
+  const progress = byId("prediction-progress");
+  progress.max = run?.count || 1;
+  progress.value = run?.processed || 0;
+  if (!run) {
+    byId("prediction-progress-label").textContent = "예측 시작을 기다리는 중";
+    byId("prediction-timing").textContent = "";
+    return;
+  }
+  const percent = Math.round(100 * run.processed / run.count);
+  const now = run.finished ?? performance.now();
+  const elapsed = (now - run.started) / 1000;
+  const estimated = run.successBytes ? run.successSeconds * run.remainingBytes / run.successBytes : null;
+  const remaining = estimated === null ? null : estimated - (now - run.fileStarted) / 1000;
+  byId("prediction-progress-label").textContent =
+    (run.retry ? "재시도" : "예측") + " · 처리 " + run.processed + "/" + run.count + "개 (" + percent +
+    "%) · 성공 " + run.succeeded + "개 · 실패 " + (run.processed - run.succeeded) + "개" +
+    (run.current ? " · 현재 " + run.current : "");
+  byId("prediction-timing").textContent = "경과 " + duration(elapsed) + " · 예상 남은 시간 " +
+    (!run.running ? duration(0) : remaining === null ? "추정 중" : remaining < 1 ? "1초 미만 또는 처리 중" : duration(remaining));
+}
+
+// 확인한 작업번호로 대기 파일 또는 실패 파일만 순차 처리한다.
+async function startPrediction(retry) {
+  if (predictionRun?.running) return;
+  const workInput = byId("local-work-order");
+  const work = workInput.value.trim();
+  if (!work) {
+    workInput.reportValidity();
+    workInput.focus();
+    return;
+  }
+  const queue = programs.filter(row => row.uploaded && row.state === (retry ? "failed" : "pending"));
+  if (!queue.length) return;
+  localWorkOrder = work;
+  workInput.value = work;
+  source = localWorkOrder + " · " + (selectedFolder ? folders.open + " · " + selectedFolder : folders.added);
+  const started = performance.now();
+  const run = predictionRun = {
+    retry, running:true, count:queue.length, processed:0, succeeded:0, started, fileStarted:started,
+    successBytes:0, successSeconds:0, remainingBytes:queue.reduce((total,row) => total + Math.max(1,row.file.size),0),
+  };
+  for (const row of queue) {
+    row.state = "pending";
+    row.reason = "예측 대기";
+  }
+  render();
+  const timer = setInterval(renderPredictionProgress,1000);
+  try {
+    for (const row of queue) {
+      run.current = row.path;
+      run.fileStarted = performance.now();
+      row.reason = "업로드 및 예측 처리 중";
+      render();
+      await predictProgram(row);
+      const size = Math.max(1,row.file.size);
+      run.remainingBytes -= size;
+      run.processed++;
+      if (row.state === "included") {
+        run.succeeded++;
+        run.successBytes += size;
+        run.successSeconds += (performance.now() - run.fileStarted) / 1000;
+      }
+      render(row.name + (row.state === "included" ? " · Model 2 예측 완료" : " · " + row.reason));
+    }
+  } finally {
+    clearInterval(timer);
+    run.running = false;
+    run.current = "";
+    run.finished = performance.now();
+    render("처리 완료 · 성공 " + run.succeeded + "개 · 실패 " + (run.processed - run.succeeded) + "개");
+  }
 }
 
 // 사용자 문자열을 HTML로 해석하지 않고 표와 보고서에 넣는다.
@@ -399,7 +503,25 @@ function render(message) {
   const stats = summarize(programs), partial = stats.failed + stats.pending + stats.unavailable > 0;
   const saved = source === folders.saved;
   const example = source === folders.example;
-  const hasUploads = programs.some(row => row.uploaded);
+  const uploads = programs.filter(row => row.uploaded);
+  const hasUploads = uploads.length > 0;
+  const running = Boolean(predictionRun?.running);
+  const workInput = byId("local-work-order");
+  byId("prediction-run").hidden = !hasUploads;
+  byId("work-order").hidden = hasUploads;
+  byId("work-order-label").hidden = hasUploads;
+  byId("local-work-context").hidden = !hasUploads;
+  byId("local-work-context").textContent = "작업번호 · " + (localWorkOrder || "확인 대기");
+  for (const id of ["folder-btn","file-btn","work-reload-btn"]) byId(id).disabled = running;
+  workInput.disabled = running || uploads.some(row => row.seconds !== null);
+  byId("prediction-start").disabled = running || !stats.pending || !workInput.value.trim();
+  byId("prediction-retry").disabled = running || !stats.failed || !workInput.value.trim();
+  if (hasUploads) {
+    const size = uploads.reduce((total,row) => total + row.file.size,0);
+    byId("selection-summary").textContent = (selectedFolder || "개별 파일 선택") + " · .H " + uploads.length +
+      "개 · 공정 " + new Set(uploads.map(row => row.process)).size + "개 · " + (size / 1048576).toFixed(2) + " MiB";
+  }
+  renderPredictionProgress();
   const badge = byId("prediction-badge");
   badge.textContent = hasUploads ? "신규 파일 예측" : saved ? "저장된 예측 결과" : example ? "시연용 가상 데이터" : "로컬 프로그램 목록";
   badge.className = "badge " + (hasUploads && stats.failed ? "bad" : stats.pending ? "pending" : saved || hasUploads ? "good" : "pending");
@@ -412,7 +534,8 @@ function render(message) {
     "인식한 프로그램 " + programs.length + "개 · 지원 확장자 .H";
   byId("total-label").textContent = partial ? "현재 예상 가동시간 · 부분 합계" : "현재 예상 가동시간";
   byId("total").textContent = stats.included ? duration(stats.total) : partial ? "—" : duration(0);
-  byId("baseline").textContent = initialTotal ? "최초 " + duration(initialTotal) +
+  byId("baseline").textContent = hasUploads ? "합계 반영 " + stats.included + "/" + uploads.length + "개" :
+    initialTotal ? "최초 " + duration(initialTotal) +
     (difference ? " · " + duration(Math.abs(difference)) + (difference < 0 ? " 감소" : " 증가") : "") : "선택 폴더의 예상값 대기";
   for (const key of ["included","excluded"]) byId(key).textContent = stats[key] + "개";
   byId("result-gap-label").textContent = saved && !hasUploads ? "저장 결과 없음" : "처리 실패";
@@ -420,7 +543,8 @@ function render(message) {
   byId("waiting").textContent = stats.pending ? "예측 대기 " + stats.pending + "개 별도" :
     saved ? "원본 목록에만 존재" : "파일 확인 필요";
   byId("steps").replaceChildren(...(hasUploads ? ["파일 등록 완료",
-    stats.pending ? "Model 2 예측 처리 중" : stats.failed ? "예측 처리 완료 · 실패 " + stats.failed + "개" : "Model 2 예측 완료"]
+    running ? "Model 2 예측 처리 중" : stats.pending ? "작업번호 확인 및 시작 대기" :
+    stats.failed ? "예측 처리 완료 · 실패 " + stats.failed + "개" : "Model 2 예측 완료"]
     .map(label => element("span",label)) : saved ? ["Group K-fold · 저장 결과", "Model 2 · 공정 변수 제외"]
     .map(label => element("span",label)) : example ? [element("span","예측 데이터 준비 완료 (예시)")] : ["파일 확인", "전처리", "예측"].map((label, index) => {
     const step = element("span", undefined, index === 0 ? "done" : stats.pending ? (index === 1 ? "current" : "") : "done");
@@ -964,7 +1088,16 @@ for (const [id, replace] of [["folder-input",true],["file-input",false]]) {
 }
 for (const id of ["process","state","order"]) byId(id).onchange = () => render();
 byId("work-order").onchange = loadSelectedWork;
-byId("work-reload-btn").onclick = loadSelectedWork;
+byId("work-reload-btn").onclick = () => {
+  if (!programs.some(row => row.uploaded) || window.confirm("현재 파일 목록과 예측 결과를 닫고 저장된 작업을 다시 여시겠습니까?")) loadSelectedWork();
+};
+byId("local-work-order").oninput = () => {
+  const hasWork = Boolean(byId("local-work-order").value.trim());
+  byId("prediction-start").disabled = !hasWork || !programs.some(row => row.uploaded && row.state === "pending");
+  byId("prediction-retry").disabled = !hasWork || !programs.some(row => row.uploaded && row.state === "failed");
+};
+byId("prediction-form").onsubmit = event => { event.preventDefault(); startPrediction(false); };
+byId("prediction-retry").onclick = () => startPrediction(true);
 byId("export-xlsx").onclick = downloadWorkbook;
 byId("export-pdf").onclick = printReport;
 byId("actual-folder-btn").onclick = () => byId("actual-folder").click();
