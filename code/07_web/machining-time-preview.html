@@ -72,13 +72,12 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
       </div>
       <input id="folder-input" type="file" webkitdirectory multiple hidden>
       <input id="file-input" type="file" accept=".h" multiple hidden>
-      <p class="support admin-hint">공정별 하위 폴더가 들어 있는 <code>nc data</code> 폴더를 선택하세요. 선택할 폴더 <code>26M2270D_F03/nc data</code> · 내부 파일 <code>3축정삭/SS44.H</code></p>
+      <p class="support admin-hint">작업번호 폴더를 선택하세요. 예: <code>26M3710Z_F03</code> · 내부 파일 <code>nc data/P/P58.H</code>. 작업번호가 자동으로 입력됩니다.</p>
       <section class="prediction-run" id="prediction-run" aria-label="예측 실행" hidden>
         <p class="support" id="selection-summary"></p>
         <form class="controls" id="prediction-form">
           <label for="local-work-order">작업번호 확인</label>
-          <input class="comparison-search" id="local-work-order" type="text" list="recent-work-orders" maxlength="80" required placeholder="예: 26M2270D_F03">
-          <datalist id="recent-work-orders"></datalist>
+          <input class="comparison-search" id="local-work-order" type="text" maxlength="80" required placeholder="예: 26M3710Z_F03">
           <button type="submit" id="prediction-start" class="primary">예측 시작</button>
           <button type="button" id="prediction-retry">실패 파일만 재시도</button>
         </form>
@@ -355,11 +354,13 @@ function registerFiles(files, replace) {
   const incoming = [], seen = new Set(newSelection ? [] : programs.map(row => uniqueKey(row.path)));
   const unfinished = newSelection ? [] : programs.filter(row => row.needsUpload);
   const root = replace ? (files[0]?.webkitRelativePath || "").split("/")[0] : "";
+  const work = replace ? workFromPath(root + "/") : "";
   let unsupported = 0, duplicates = 0, restored = 0;
   for (const file of files) {
     if (!/\.h$/i.test(file.name)) { unsupported++; continue; }
     const parts = (file.webkitRelativePath || file.name).split("/");
     const ncRoot = replace ? parts.slice(0,-1).findIndex(part => /^nc[ _-]*data$/i.test(part.trim())) : -1;
+    if (work && ncRoot !== 1) continue;
     let relative = ncRoot >= 0 ? parts.slice(ncRoot + 1) : replace && parts.length > 1 ? parts.slice(1) : parts;
     if (replace && relative.length === 1 && root && !/^nc[ _-]*data$|^\d{2}M\d{4}[A-Z]_F\d+$/i.test(root)) {
       relative = [root, ...relative];
@@ -386,8 +387,8 @@ function registerFiles(files, replace) {
       programs = [];
       initialTotal = 0;
       selectedFolder = root || (replace ? "선택한 폴더" : "");
-      localWorkOrder = "";
-      byId("local-work-order").value = workFromPath(files[0]?.webkitRelativePath || "");
+      localWorkOrder = work;
+      byId("local-work-order").value = work;
       source = selectedFolder ? folders.open + " · " + selectedFolder : folders.added;
       reviewSelections.clear();
     }
@@ -397,6 +398,10 @@ function registerFiles(files, replace) {
   }
   if (unfinished.length) {
     render(restored + "개 파일을 다시 연결했습니다. 남은 파일을 선택한 뒤 예측을 시작하세요.");
+    return;
+  }
+  if (work && !incoming.length) {
+    render("선택한 작업번호 폴더의 nc data에서 .H 파일을 찾지 못했습니다.");
     return;
   }
   render("등록 " + incoming.length + "건" + (duplicates ? " · 중복 " + duplicates + "건" : "") +
@@ -430,29 +435,24 @@ async function jobRequest(path, options) {
 // Refresh the shared sidebar and the recent work-number suggestions.
 function renderJobList() {
   const labels = {uploading:"전송 미완료",queued:"대기열",running:"처리 중",done:"완료",failed:"실패"};
-  const entries = Object.entries(jobs).reverse();
   const groups = new Map();
-  const expanded = new Set([...byId("work-list").querySelectorAll("details[open]")].map(node => node.dataset.work));
-  for (const [id,job] of entries) {
-    if (!groups.has(job.work)) groups.set(job.work,[]);
-    groups.get(job.work).push([id,job]);
+  for (const [id,job] of Object.entries(jobs).reverse()) {
+    const work = job.work.toUpperCase();
+    if (!groups.has(work)) groups.set(work,{});
+    groups.get(work)[job.kind] ??= [id,job];
   }
   byId("work-list").replaceChildren(...[...groups].map(([work,runs]) => {
-    const details = element("details");
-    details.dataset.work = work;
-    details.open = expanded.has(work) || runs.some(([id]) => id === activeJob);
-    details.append(element("summary",work));
-    for (const [id,job] of runs) {
-      const button = element("button",(job.kind === "actual" ? "실측" : "예측") + " · " + (labels[job.state] || "조회 중"));
-      button.type = "button";
-      button.disabled = submitting;
-      button.setAttribute("aria-pressed",String(id === activeJob));
-      button.onclick = () => openJob(id);
-      details.append(button);
-    }
-    return details;
+    const [id] = runs.prediction || runs.actual;
+    const button = element("button",work);
+    const status = [["예측",runs.prediction],["실측",runs.actual]]
+      .filter(([,run]) => run).map(([label,[,job]]) => label + " " + (labels[job.state] || "조회 중"));
+    button.append(element("small",status.join(" · ")));
+    button.type = "button";
+    button.disabled = submitting;
+    button.setAttribute("aria-pressed",String(jobs[activeJob]?.work.toUpperCase() === work));
+    button.onclick = () => openJob(id);
+    return button;
   }));
-  byId("recent-work-orders").replaceChildren(...[...groups.keys()].map(work => new Option(work,work)));
 }
 
 // Refresh the selected job's rows and the independent actual-time result.
@@ -567,6 +567,7 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
   if (submitting) return;
   submitting = true;
   let appendAccepted = Boolean(appendTo && !inputs.length);
+  let sendingPath = "";
   render();
   try {
     if (location.protocol === "file:") throw new Error("예측 서버 주소에서 페이지를 열어 주세요.");
@@ -583,9 +584,11 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
     for (const [index,row] of inputs.entries()) {
       const uploadIndex = staged.upload_indices?.[index] ?? index;
       if (received.has(uploadIndex)) continue;
+      sendingPath = row.path;
       const status = "파일 전송 " + (index + 1) + "/" + inputs.length + " · " + row.path;
       byId(kind === "actual" ? "actual-status" : "notice").textContent = status;
       await jobRequest("/" + id + "/" + uploadIndex,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:row.file});
+      sendingPath = "";
     }
     const result = await jobRequest("/" + id + "/start",{method:"POST"});
     jobs[id].state = result.state;
@@ -606,7 +609,8 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
   } catch (error) {
     if (appendAccepted) await pollJob(appendTo);
     const status = kind === "actual" ? "actual-upload-error" : "notice";
-    byId(status).textContent = (error.status === 413 ? "파일 크기 제한 · " : error.status === 503 ? "서버 사용 중 · " : "요청 실패 · ") + error.message;
+    const reason = error.status === 413 && sendingPath ? "파일 전송 크기 제한을 초과했습니다." : error.message;
+    byId(status).textContent = sendingPath ? "전송 실패 · " + sendingPath + " · " + reason : "작업 요청 실패 · " + reason;
   } finally {
     submitting = false;
     render();
@@ -754,7 +758,8 @@ function render(message) {
     const tr = element("tr");
     tr.dataset.included = String(row.state === "included");
     const id = element("td", row.name);
-    if (row.path !== row.name || row.reason) id.append(element("small", [row.path !== row.name ? row.path : "", row.reason].filter(Boolean).join(" · ")));
+    const reason = row.state === "failed" ? "예측 실패 · " + row.reason : row.reason;
+    if (row.path !== row.name || reason) id.append(element("small", [row.path !== row.name ? row.path : "", reason].filter(Boolean).join(" · ")));
     const stateCell = element("td");
     stateCell.append(element("span",statusText[row.state],"badge " + ({included:"good",failed:"bad",pending:"pending"}[row.state] || "")));
     const manage = element("td", row.seconds === null ? "—" : undefined);

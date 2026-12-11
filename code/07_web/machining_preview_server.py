@@ -186,9 +186,12 @@ def run_job(job, indices):
                         with (root / str(index)).open("rb") as source:
                             seconds = predict_upload(source, row["size"], Path(row["path"]))["predicted_seconds"]
                     except Exception as exc:
-                        print(f"Queued prediction failed: {exc!r}", file=sys.stderr, flush=True)
+                        print(f"Queued prediction failed for {row['path']}: {exc!r}", file=sys.stderr, flush=True)
+                        reason = str(exc) if isinstance(exc, ValueError) else "NC 전처리 또는 모델 실행 오류. 서버 로그를 확인하세요."
+                        if isinstance(exc, KeyError):
+                            reason = f"모델 입력 항목 누락 ({exc})"
                         with JOB_LOCK:
-                            row.update(state="failed", reason=str(exc) if isinstance(exc, ValueError) else "NC 전처리 또는 예측 실패")
+                            row.update(state="failed", reason=reason)
                     else:
                         with JOB_LOCK:
                             row.update(state="included", seconds=seconds, reason="")
@@ -339,9 +342,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
             for file in files:
                 path, size = file["path"], file["size"]
                 if type(size) is not int or size <= 0:
-                    raise ValueError("빈 파일은 처리할 수 없습니다.")
+                    raise ValueError(f"전송할 수 없는 빈 파일입니다. {path}")
                 if size > MAX_UPLOAD_BYTES:
-                    self.send_json(413, {"error": "파일당 최대 256 MiB입니다."})
+                    self.send_json(413, {"error": f"파일당 최대 256 MiB입니다. {path}"})
                     return
                 if kind == "prediction":
                     path = nc_path(quote(path)).as_posix()
