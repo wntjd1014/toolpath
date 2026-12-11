@@ -88,6 +88,7 @@ def build_actual_target(work_root, work_order, runtime_root):
         "filename": filename,
         "csv": output.getvalue(),
         "targets": targets,
+        "nc_program_ids": list(nc_files),
         "reviews": [{"program_id": row["program_id"], "status": row["status"], "reason": row["reason"]}
                     for row in reviews if row["status"] != "selected"],
         "review_counts": dict(Counter(row["status"] for row in reviews)),

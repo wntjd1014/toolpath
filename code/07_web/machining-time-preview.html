@@ -315,7 +315,7 @@ function duration(seconds) {
 }
 
 // 공정 경로를 포함한 키로 같은 이름의 프로그램을 구분한다.
-function uniqueKey(path) { return path.normalize("NFC").toLowerCase(); }
+function uniqueKey(path) { return comparisonKey(path); }
 
 // 작업별 포함 상태와 합계를 독립적으로 집계한다.
 function summarize(items) {
@@ -371,8 +371,8 @@ function registerFiles(files, replace) {
   for (const file of files) {
     if (!/\.h$/i.test(file.name)) { unsupported++; continue; }
     const parts = (file.webkitRelativePath || file.name).split("/");
-    let relative = replace && parts.length > 1 ? parts.slice(1) : parts;
-    if (replace && relative.length > 1 && /^nc[ _-]*data$/i.test(relative[0])) relative = relative.slice(1);
+    const ncRoot = replace ? parts.slice(0,-1).findIndex(part => /^nc[ _-]*data$/i.test(part.trim())) : -1;
+    let relative = ncRoot >= 0 ? parts.slice(ncRoot + 1) : replace && parts.length > 1 ? parts.slice(1) : parts;
     if (replace && relative.length === 1 && root && !/^nc[ _-]*data$|^\d{2}M\d{4}[A-Z]_F\d+$/i.test(root)) {
       relative = [root, ...relative];
     }
@@ -733,7 +733,42 @@ function printReport() {
 
 // 공정 경로와 파일명을 서버의 프로그램 식별자 규칙에 맞춘다.
 function comparisonKey(path) {
-  return path.normalize("NFC").replaceAll("\\","/").split("/").map(part => part.trim()).filter(Boolean).join("/").toLowerCase();
+  const parts = path.normalize("NFC").replaceAll("\\","/").split("/").map(part => part.trim()).filter(Boolean);
+  const ncRoot = parts.slice(0,-1).findIndex(part => /^nc[ _-]*data$/i.test(part));
+  return parts.slice(ncRoot + 1).join("/").toLowerCase();
+}
+
+// Honor exact paths first, then resolve shortened paths against all NC originals.
+function actualComparisonKeys(programs, inventory) {
+  const keys = programs.map(row => comparisonKey(row.path));
+  const pathsBySuffix = new Map();
+  for (const path of inventory) {
+    const parts = path.split("/");
+    for (let index = 1; index < parts.length; index++) {
+      const suffix = parts.slice(index).join("/");
+      const candidates = pathsBySuffix.get(suffix) || [];
+      candidates.push(path);
+      pathsBySuffix.set(suffix,candidates);
+    }
+  }
+  const owners = new Set(keys.filter(key => inventory.has(key)));
+  const resolved = keys.map(key => {
+    const candidates = pathsBySuffix.get(key) || [];
+    if (inventory.has(key) || candidates.length !== 1) return key;
+    return candidates[0];
+  });
+  const counts = new Map();
+  for (const key of resolved) counts.set(key,(counts.get(key) || 0) + 1);
+  return keys.map((key,index) => {
+    const candidate = resolved[index];
+    const noExactMatch = !inventory.has(key);
+    if (noExactMatch && (candidate !== key
+      ? owners.has(candidate) || counts.get(candidate) > 1
+      : (pathsBySuffix.get(key)?.length || 0) > 1)) {
+      return {key, ambiguous:true};
+    }
+    return {key:candidate, ambiguous:false};
+  });
 }
 
 // 필수 파일 세 개를 확인하고 전처리 전까지 브라우저에 보관한다.
@@ -795,22 +830,25 @@ function getComparisonRows() {
   const actuals = new Map((actualResult?.targets || []).map(row => [comparisonKey(row.program_id),Number(row.run_minutes_total) * 60]));
   const reviews = new Map((actualResult?.reviews || []).map(row => [comparisonKey(row.program_id),row]));
   const uploaded = programs.filter(row => row.uploaded);
-  const comparable = actualResult ? (actualResult.work_order.toUpperCase() === localWorkOrder.toUpperCase() ? [...uploaded] : []) : programs;
-  const known = new Set(comparable.map(row => comparisonKey(row.path)));
+  const comparable = actualResult ? (actualResult.work_order.trim().toUpperCase() === localWorkOrder.trim().toUpperCase() ? [...uploaded] : []) : programs;
+  const inventory = new Set([...(actualResult?.nc_program_ids || []), ...actuals.keys(), ...reviews.keys()].map(comparisonKey));
+  const matches = actualResult ? actualComparisonKeys(comparable,inventory) : [];
+  const known = new Set(matches.filter(match => !match.ambiguous).map(match => match.key));
   for (const target of actualResult?.targets || []) {
     if (known.has(comparisonKey(target.program_id))) continue;
     comparable.push({path:target.program_id,name:target.program_file,process:target.program_id.split("/").slice(0,-1).join("/"),seconds:null});
+    matches.push({key:comparisonKey(target.program_id),ambiguous:false});
   }
-  return comparable.map(program => {
-    const key = comparisonKey(program.path);
-    const actual = actualResult ? actuals.get(key) ?? null : program.actual ?? null;
-    const review = reviews.get(key);
+  return comparable.map((program,index) => {
+    const match = matches[index];
+    const actual = actualResult ? (match.ambiguous ? null : actuals.get(match.key) ?? null) : program.actual ?? null;
+    const review = match && !match.ambiguous ? reviews.get(match.key) : null;
     const difference = program.seconds === null || actual === null ? null : program.seconds - actual;
     const outlier = difference !== null && Math.abs(difference) >= 600;
     return {...program, actual, difference, outlier,
       training: !actualResult && isDemoWork() && !program.existingTraining && difference !== null && (reviewSelections.get(program.path) ?? !outlier),
-      reviewReason: review?.reason,
-      comparisonStatus: difference === null ? (actual === null ? (review ? (review.status === "pending" ? "실측 보류" : "실측 제외") : "실측 대기") : "예측 대기") :
+      reviewReason: match?.ambiguous ? "동일 파일명 또는 경로 후보가 여러 개입니다. 공정 폴더를 포함해 선택하세요." : review?.reason,
+      comparisonStatus: match?.ambiguous ? "공정 확인 필요" : difference === null ? (actual === null ? (review ? (review.status === "pending" ? "실측 보류" : "실측 제외") : "실측 대기") : "예측 대기") :
         outlier ? "오차 확인 필요" : "매칭 완료"};
   });
 }
@@ -1082,6 +1120,7 @@ async function refreshActiveModel() {
     version.className = "badge good";
     version.textContent = model.model_name + " · " + model.version;
     meta.textContent = [model.algorithm, model.include_process ? "공정 변수 포함" : "공정 변수 제외",
+      "일반 K-fold WAPE " + (Number.isFinite(model.kfold_wape_percent) ? model.kfold_wape_percent.toFixed(2) + "%" : "확인 불가"),
       "학습 기준 " + model.target, "학습 데이터 " + model.training_rows + "행"].join(" · ");
   } catch (error) {
     version.className = "badge bad";

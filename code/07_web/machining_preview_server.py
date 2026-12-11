@@ -117,6 +117,21 @@ def encode_process(fields, feature_names):
     return {name: "1" if label == process else "0" for name, label in columns.items()}
 
 
+def model_kfold_wape(model):
+    """Read the general K-fold WAPE for the loaded model's process mode."""
+    mode = "with_process" if any(name.startswith("process_folder=") for name in model["features"]) else "without_process"
+    try:
+        with MODEL_PATH.with_name("metrics.csv").open(encoding="utf-8-sig", newline="") as source:
+            rows = [row for row in csv.DictReader(source)
+                    if row.get("process_mode") == mode and row.get("validation") == "kfold"
+                    and row.get("model") == "linear_residual_extra_trees"
+                    and row.get("rows") == str(model["rows"])
+                    and row.get("features") == str(len(model["features"]))]
+        return to_float(rows[0].get("wape_percent")) if len(rows) == 1 else None
+    except (OSError, UnicodeError, csv.Error):
+        return None
+
+
 def predict_upload(stream, length, path):
     """Build Model 2 inputs in training order and return predicted seconds."""
     model = load_model()
@@ -151,6 +166,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     "include_process": any(name.startswith("process_folder=") for name in model["features"]),
                     "target": model["target_column"],
                     "training_rows": model["rows"],
+                    "kfold_wape_percent": model_kfold_wape(model),
                 }
             except Exception as exc:
                 self.log_error("Model metadata unavailable: %r", exc)

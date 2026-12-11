@@ -1,11 +1,13 @@
 r"""기존 NC 파싱 결과에서 작업번호별 XYZ 이동시간을 추정하고 실측과 비교한다.
 
 작업번호 전체: python code/06_bell/estimate_bell_time.py --work-order 26M2270D_F03
+선정 실측 회차에서 관측된 Cycle 9 드웰은 지정 시간으로 합산한다.
 여러 작업번호: --work-order 뒤에 작업번호를 공백으로 구분해 입력
 명령별 예측시간도 저장: --work-order에 --write-block-details 추가
 일부 프로그램만 검증: --program-id "3축정삭/SS44.H" 추가
 출력: 프로젝트의 analysis/bell_test/<작업번호>/run_###/estimate 아래에 비교·통계 CSV 저장
-기존 단일 파일 실행: --blocks에 *_nc_blocks.csv 지정. --blocks-out으로 상세 출력 가능.
+단일 파일 실행: --blocks에 *_nc_blocks.csv 지정. 실측 회차가 없어 드웰은 미확인 처리한다.
+--blocks-out으로 이동 전용 상세 출력 가능.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from time import perf_counter
+
+from compare_bell_telemetry import key as telemetry_key, read_selection, rows as csv_rows
 
 
 ANALYSIS_ROOT = Path(__file__).resolve().parents[2] / "analysis"
@@ -43,11 +47,13 @@ STOP_EVENTS = {"PROGRAM_CALL", "CALL_LABEL", "TOOL_CALL", "PLANE", "CYCLE_CALL"}
 COMPARISON_FIELDS = (
     "program_id", "actual_run_minutes", "bell_xyz_minutes", "error_minutes",
     "absolute_error_pct", "status", "process_folder", "bell_feed_minutes", "bell_rapid_minutes",
+    "event_minutes", "estimated_total_minutes", "dwell_status",
 )
 STATISTICS_FIELDS = (
     "scope", "process_folder", "actual_run_minutes_sum", "bell_xyz_minutes_sum",
     "total_error_minutes", "total_error_pct", "mae_minutes", "wape_pct", "mape_pct",
     "compared_count", "program_count", "missing_target_count",
+    "event_minutes_sum", "estimated_total_minutes_sum",
 )
 
 
@@ -80,6 +86,8 @@ def read_events(path):
     """좌표계·실행 단절 이벤트와 윤곽 공차 변경을 읽는다."""
     events = []
     counts = Counter()
+    dwells = []
+    header = None
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
         required = {"line_no", "event_type", "raw_text", "m_code", "cycle_call", "dwell_seconds"}
@@ -93,14 +101,62 @@ def read_events(path):
                 events.append((int(row["line_no"]), "break", None))
             if kind in {"PROGRAM_CALL", "CALL_LABEL", "TOOL_CALL"} or row["cycle_call"] == "1":
                 counts[kind] += 1
-            if row["dwell_seconds"]:
-                counts["dwell_definitions"] += 1
             body = row["raw_text"].split(";", 1)[0]
+            line = int(row["line_no"])
+            label = (row.get("nc_label") or "").strip()
+            if (dwell := number(row["dwell_seconds"])) is not None and dwell > 0:
+                labels = {label} if label else set()
+                if header and header[0] + 1 == line:
+                    labels.add(header[1])
+                dwells.append((labels, dwell))
+            header = (line, label) if label and re.search(r"\bCYCL\s+DEF\s+9\.0\s+DWELL\s+TIME\s*$", body, re.I) else None
             match = re.search(r"\bCYCL\s+DEF\s+32\.1(?=\s|$)(.*)", body, re.I)
             if match:
                 value = re.search(r"\bT\s*\+?(\d*\.\d+|\d+)", match[1], re.I)
                 events.append((int(row["line_no"]), "tolerance", float(value[1]) if value else None))
-    return sorted(events, key=lambda event: event[0]), dict(counts)
+    return sorted(events, key=lambda event: event[0]), counts, dwells
+
+
+def observed_dwell_lines(analysis_root, work_order, programs, selected_keys):
+    """선정 회차에 유일하게 속하는 양수 가동시간 샘플의 블록 번호를 수집한다."""
+    candidates = {}
+    for program_id, (_, blocks) in programs.items():
+        if program_id not in selected_keys:
+            continue
+        events = blocks.with_name(blocks.name.removesuffix(BLOCK_SUFFIX) + "_nc_events.csv")
+        if events.is_file():
+            candidates[program_id] = set().union(*(labels for labels, _ in read_events(events)[2]))
+    if not any(candidates.values()):
+        return {}
+    review = analysis_root / "targets" / "review" / f"target_review_{work_order}.csv"
+    details = analysis_root / work_order / "validation" / "program_cycle_details.csv"
+    source = analysis_root.parent / "data" / work_order / "시계열 data" / "가공"
+    samples = list(source.rglob("runtime_samples.csv"))
+    if not review.is_file() or not details.is_file() or len(samples) != 1:
+        print(f"[{work_order}] 드웰 실행 근거를 찾지 못했습니다.", flush=True)
+        return {}
+    _, by_file = read_selection(work_order, review, details, programs)
+    observed = {(program_id, cycle.number): set()
+                for cycles in by_file.values() for cycle in cycles
+                if (program_id := normalize_id(cycle.program.name)) in candidates}
+    for row in csv_rows(samples[0], "work_order_no", "program_name", "epoch", "program_line", "run_seconds_inc"):
+        name = telemetry_key(row["program_name"]).rsplit("/", 1)[-1]
+        if name not in by_file or row["work_order_no"].strip() != work_order:
+            continue
+        label = row["program_line"].strip()
+        if (number(row["run_seconds_inc"]) or 0) <= 0:
+            continue
+        epoch = int(row["epoch"])
+        matches = [cycle for cycle in by_file[name] if cycle.start <= epoch <= cycle.end]
+        if len(matches) == 1:
+            cycle = matches[0]
+            program_id = normalize_id(cycle.program.name)
+            if label in candidates.get(program_id, ()):
+                observed[program_id, cycle.number].add(label)
+    by_program = defaultdict(list)
+    for (program_id, _), labels in observed.items():
+        by_program[program_id].append(labels)
+    return by_program
 
 
 def axis_limit(direction, limits):
@@ -384,14 +440,19 @@ def find_programs(parsed_root):
     return programs
 
 
-def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_out=None):
+def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_out=None, *, dwell_observations=()):
     """한 NC 프로그램의 Bell 계산 결과와 제외 내역을 반환한다."""
     if events_path is None:
         if not blocks_path.name.endswith(BLOCK_SUFFIX):
             raise ValueError("파일명이 *_nc_blocks.csv가 아니면 --events를 지정하세요.")
         prefix = blocks_path.name.removesuffix(BLOCK_SUFFIX)
         events_path = blocks_path.with_name(prefix + "_nc_events.csv")
-    events, excluded_events = read_events(events_path)
+    events, excluded_events, dwells = read_events(events_path)
+    # shortcut: 같은 회차의 반복 방문은 한 번으로 계산한다. 방문 단위 로그가 확보되면 구분한다.
+    dwell_hits = [sum(bool(labels & observed) for observed in dwell_observations) for labels, _ in dwells]
+    event_seconds = math.fsum(duration * hits for (_, duration), hits in zip(dwells, dwell_hits))
+    if unconfirmed := sum(hits == 0 for hits in dwell_hits):
+        excluded_events["unconfirmed_dwell_definitions"] = unconfirmed
     program, segments, valid_count, skipped = read_segments(
         blocks_path, events, fallback_tolerance, keep_blocks=blocks_out is not None,
     )
@@ -405,6 +466,13 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
     return {
         "program_file": program,
         "estimated_xyz_seconds": elapsed,
+        "event_seconds": event_seconds,
+        "estimated_total_seconds": elapsed + event_seconds,
+        "confirmed_dwell_count": sum(dwell_hits),
+        "dwell_status": (
+            "no_positive_dwell" if not dwells else "no_runtime_evidence" if not dwell_observations
+            else "not_observed" if not any(dwell_hits) else "partially_confirmed" if unconfirmed else "confirmed"
+        ),
         "numeric_feed_seconds": totals["feed"],
         "rapid_seconds": totals["rapid"],
         "calculated_blocks": valid_count,
@@ -414,7 +482,7 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
     }
 
 
-def program_comparison(work_order, key, program, target, tolerance, blocks_out=None):
+def program_comparison(work_order, key, program, target, tolerance, blocks_out=None, *, dwell_observations=()):
     """프로그램 한 건의 예측·실측 시간과 매칭 상태를 만든다."""
     raw_id = (program or target)[0]
     process, file_name = raw_id.rsplit("/", 1) if "/" in raw_id else ("", raw_id)
@@ -422,6 +490,7 @@ def program_comparison(work_order, key, program, target, tolerance, blocks_out=N
         "work_order": work_order, "program_id": raw_id, "process_folder": process,
         "program_file": file_name, "status": "missing_parsed" if target else "missing_target",
         "bell_xyz_minutes": None, "actual_run_minutes": target[1] if target else None,
+        "event_minutes": None, "estimated_total_minutes": None, "dwell_status": "",
         "error_minutes": None, "absolute_error_minutes": None, "absolute_error_pct": None,
         "bell_feed_minutes": None, "bell_rapid_minutes": None, "calculated_blocks": None,
         "skipped_blocks": "", "non_motion_events_not_timed": "", "note": "",
@@ -431,16 +500,19 @@ def program_comparison(work_order, key, program, target, tolerance, blocks_out=N
     try:
         if blocks_out is not None:
             blocks_out.parent.mkdir(parents=True, exist_ok=True)
-        estimate_row = estimate_program(program[1], tolerance, blocks_out=blocks_out)
+        estimate_row = estimate_program(program[1], tolerance, blocks_out=blocks_out,
+                                        dwell_observations=dwell_observations)
     except (OSError, ValueError, csv.Error) as error:
         if blocks_out is not None:
             blocks_out.unlink(missing_ok=True)
         row.update(status="calculation_failed", note=str(error))
         print(f"  {key}: {error}", flush=True)
         return row
-    predicted = estimate_row["estimated_xyz_seconds"] / 60
+    predicted = estimate_row["estimated_total_seconds"] / 60
     row.update(
-        bell_xyz_minutes=predicted, bell_feed_minutes=estimate_row["numeric_feed_seconds"] / 60,
+        bell_xyz_minutes=estimate_row["estimated_xyz_seconds"] / 60,
+        event_minutes=estimate_row["event_seconds"] / 60, estimated_total_minutes=predicted,
+        dwell_status=estimate_row["dwell_status"], bell_feed_minutes=estimate_row["numeric_feed_seconds"] / 60,
         bell_rapid_minutes=estimate_row["rapid_seconds"] / 60, calculated_blocks=estimate_row["calculated_blocks"],
         skipped_blocks=json.dumps(estimate_row["skipped_blocks"], ensure_ascii=False),
         non_motion_events_not_timed=json.dumps(estimate_row["non_motion_events_not_timed"], ensure_ascii=False),
@@ -475,6 +547,8 @@ def summarize(rows, work_order, scope, process, selection):
         "all_available_bell_xyz_minutes_sum": math.fsum(available_bell) if available_bell else None,
         "all_available_actual_run_minutes_sum": math.fsum(available_actual) if available_actual else None,
         "bell_xyz_minutes_sum": predicted, "actual_run_minutes_sum": actual,
+        "event_minutes_sum": math.fsum(row["event_minutes"] for row in pairs) if pairs else None,
+        "estimated_total_minutes_sum": math.fsum(row["estimated_total_minutes"] for row in pairs) if pairs else None,
         "total_error_minutes": error_sum, "total_error_pct": error_sum / actual * 100 if actual else None,
         "mae_minutes": abs_sum / n if n else None,
         "mape_pct": math.fsum(ape) / len(ape) if ape else None,
@@ -544,6 +618,7 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
             raise ValueError(f"파싱·실측 목록에 없는 프로그램: {', '.join(sorted(unknown))}")
         keys = selected_ids
     ordered_keys = sorted(keys)
+    dwell_observations = observed_dwell_lines(analysis_root, work_order, programs, keys)
     weights = {key: program_weight(programs.get(key)) for key in ordered_keys}
     remaining_weight = sum(weights.values())
     completed_weight = 0
@@ -565,7 +640,8 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
             print(f"[{work_order}] {i}/{len(keys)} {key} | 경과 {elapsed} | 예상 남은 시간 {eta}", flush=True)
             program = programs.get(key)
             blocks_out = stage / "block_details" / f"{program[0]}_bell_blocks.csv" if write_block_details and program else None
-            row = program_comparison(work_order, key, program, targets.get(key), tolerance, blocks_out)
+            row = program_comparison(work_order, key, program, targets.get(key), tolerance, blocks_out,
+                                     dwell_observations=dwell_observations.get(key, ()))
             rows.append(row)
             weight = weights[key]
             remaining_weight -= weight
