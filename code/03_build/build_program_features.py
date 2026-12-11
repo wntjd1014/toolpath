@@ -7,6 +7,7 @@ import argparse
 import csv
 import math
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -121,7 +122,7 @@ def summarize_basic_blocks(fields):
             value = to_float(row.get(axis))
             previous = previous_axes[axis]
             if axis_command_fields[axis]:
-                if row.get(f"{axis}_commanded") == "1":
+                if row.get(f"{axis}_commanded") in (1, "1"):
                     stats[f"{axis}_axis_command_count"] += 1
                     if value is None:
                         stats[f"{axis}_axis_unresolved_count"] += 1
@@ -160,9 +161,9 @@ def summarize_basic_blocks(fields):
     yield stats
 
 
-def aggregate_events(path):
-    """Aggregate event counts and spindle values from NC events."""
-    path = Path(path)
+def aggregate_events(path=None, *, rows=None):
+    """Aggregate event counts and spindle values from a CSV or parsed event rows."""
+    path = Path(path) if path is not None else None
     result = {
         "event_count": 0,
         "tool_call_count": 0,
@@ -190,16 +191,16 @@ def aggregate_events(path):
     cycle_feature_fields = ("machining_cycle_definition_count", "machining_cycle_call_count", "cycle_203_call_count",
                             "cycle_207_call_count", "cycle_depth_known_count", "cycle_depth_total",
                             "cycle_feed_known_count", "cycle_feed_mean", "dwell_seconds")
-    if not path.exists():
+    if rows is None and (path is None or not path.exists()):
         result.update(numeric_summary(result, "spindle"))
         result["spindle_observation_count"] = result.pop("spindle_count")
         result.pop("spindle_m2")
         for field in cycle_feature_fields:
             result[field] = ""
         return result
-    with path.open("r", newline="", encoding="utf-8-sig") as fh:
-        reader = csv.DictReader(fh)
-        fields = set(reader.fieldnames or [])
+    with (path.open("r", newline="", encoding="utf-8-sig") if rows is None else nullcontext()) as fh:
+        reader = csv.DictReader(fh) if rows is None else rows
+        fields = set(reader.fieldnames or []) if rows is None else {"cycle_call"}
         for row in reader:
             result["event_count"] += 1
             event_type = (row.get("event_type") or "").upper()
@@ -218,7 +219,7 @@ def aggregate_events(path):
             cycle_no = str(row.get("cycle_no") or "")
             if event_type == "CYCLE" and cycle_no.isdigit() and int(cycle_no) >= 200 and cycle_no != "247":
                 result["machining_cycle_definition_count"] += 1
-            if row.get("cycle_call") == "1":
+            if row.get("cycle_call") in (1, "1"):
                 result["machining_cycle_call_count"] += 1
                 cycle_call_no = row.get("cycle_call_no")
                 if cycle_call_no in ("203", "207"):

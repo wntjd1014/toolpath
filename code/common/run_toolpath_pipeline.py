@@ -19,6 +19,12 @@ Q는 전체 실행을 중단합니다. 기존 산출물은 각 기존 코드의 
 model/all 모드의 Model 1 학습은 작업번호별 학습 CSV를 사용합니다.
 --dataset을 지정하면 해당 작업번호의 단계만 실행합니다.
 --dataset을 생략하면 전체 작업번호를 처리한 후 통합 모델 단계를 한 번만 실행합니다.
+
+운영 예측은 --mode predict --dataset JOB --model2 <pkl> --output <csv>로 실행합니다.
+--model1을 지정하면 Model 1 예측도 추가합니다.
+--parse-mode csv를 지정하면 상세 파싱 CSV를 임시로 생성한 뒤 다시 읽어 예측합니다.
+--workers N은 파일 읽기와 특성 계산에 사용할 CPU 프로세스 수입니다 (기본: 1).
+기본 입력은 data/JOB/nc data이며 --nc-root로 바꿀 수 있습니다.
 """
 
 from __future__ import annotations
@@ -622,13 +628,65 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runtime-root", type=Path, help="시계열 data/가공의 특정 번들 경로")
     parser.add_argument(
         "--mode",
-        choices=("preprocessing", "model", "all", "model2-linear"),
+        choices=("preprocessing", "model", "all", "model2-linear", "predict"),
         help="실행 범위. 생략하면 실행 시 선택",
     )
+    parser.add_argument("--nc-root", type=Path, help="predict 모드의 원본 NC 폴더")
+    parser.add_argument("--model1", type=Path, help="Model 1 예측을 추가할 때 지정하는 학습 모델 파일")
+    parser.add_argument("--model2", type=Path, help="predict 모드의 학습된 Model 2 파일")
+    parser.add_argument("--output", type=Path, help="predict 모드의 새 예측 CSV 경로")
+    parser.add_argument("--parse-mode", choices=("direct", "csv"), help="predict 모드의 파싱 방식 (기본: direct)")
+    parser.add_argument("--workers", type=int, help="predict 모드의 특성 계산 프로세스 수 (기본: 1)")
     args = parser.parse_args()
+    if args.mode == "predict":
+        missing = [flag for flag in ("dataset", "model2", "output") if not getattr(args, flag)]
+        if missing:
+            parser.error("predict 모드에 필요한 옵션: " + ", ".join(f"--{flag}" for flag in missing))
+        if args.runtime_root is not None:
+            parser.error("predict 모드에서는 --runtime-root를 사용하지 않습니다.")
+        if args.workers is not None and args.workers < 1:
+            parser.error("--workers는 1 이상이어야 합니다.")
+    elif any(getattr(args, flag) is not None for flag in ("nc_root", "model1", "model2", "output", "parse_mode", "workers")):
+        parser.error("--nc-root, --model1, --model2, --output, --parse-mode, --workers는 --mode predict에서 사용하세요.")
     if args.runtime_root and not args.dataset:
         parser.error("--runtime-root는 --dataset으로 작업번호를 지정한 경우에만 사용하세요.")
     return args
+
+
+def run_prediction(args, work_root: Path) -> int:
+    """Run the requested fitted models without prompts and report total wall-clock time."""
+    started = time.perf_counter()
+    try:
+        nc_root = args.nc_root or (work_root / "data" / args.dataset / "nc data")
+        output = args.output.resolve()
+        command = [
+            sys.executable, "-B", str(CODE_ROOT / "05_model" / "predict_nc_times.py"),
+            "--work-order", args.dataset, "--nc-root", str(nc_root.resolve()),
+            "--model2", str(args.model2.resolve()),
+            "--output", str(output),
+        ]
+        if args.model1 is not None:
+            command.extend(("--model1", str(args.model1.resolve())))
+        if args.parse_mode is not None:
+            command.extend(("--parse-mode", args.parse_mode))
+        if args.workers is not None:
+            command.extend(("--workers", str(args.workers)))
+        result = subprocess.run(command, stdin=subprocess.DEVNULL)
+        if result.returncode != 0:
+            print(f"예측 실패 (종료 코드 {result.returncode})", file=sys.stderr)
+            return result.returncode
+        if not output.is_file() or output.stat().st_size == 0:
+            print(f"예측 결과 CSV를 확인할 수 없습니다: {output}", file=sys.stderr)
+            return 1
+        return 0
+    except OSError as error:
+        print(f"예측 실패: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("예측이 중단되었습니다.", file=sys.stderr)
+        return 130
+    finally:
+        print(f"전체 실행 시간: {time.perf_counter() - started:.2f}초", flush=True)
 
 
 def choose_mode() -> str:
@@ -683,6 +741,8 @@ def main() -> int:
     """Run each available pipeline stage after user confirmation."""
     args = parse_args()
     work_root = (args.work_root or WORK_ROOT).resolve()
+    if args.mode == "predict":
+        return run_prediction(args, work_root)
     mode = args.mode or choose_mode()
     if mode == "quit":
         print("실행을 종료했습니다.")

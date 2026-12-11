@@ -7,6 +7,8 @@ from pathlib import Path
 
 def to_float(value):
     """Return a finite number, or None for a blank or nonnumeric value."""
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
     try:
         text = str(value or "").strip()
         if not text or text.upper() == "F MAX":

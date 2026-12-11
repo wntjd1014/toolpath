@@ -1,4 +1,5 @@
 from itertools import chain, islice
+from contextlib import ExitStack
 from pathlib import Path
 import csv
 import math
@@ -168,15 +169,16 @@ def parse_event_fields(text, tokens):
     }
 
 
-def parse_metadata(lines):
+def parse_metadata(lines, source_path=None):
     """Extract one-time program metadata from header comments."""
+    source_path = SOURCE if source_path is None else source_path
     text = "\n".join(lines[:80])
     def find(pattern):
         match = re.search(pattern, text, re.I)
         return match.group(1).strip() if match else ""
     return {
-        "file_name": SOURCE.name,
-        "source_path": str(SOURCE),
+        "file_name": source_path.name,
+        "source_path": str(source_path),
         "program_name": find(r"BEGIN\s+PGM\s+([^\s]+)"),
         "machine_id": find(r"(?:;\s*)?(DINO_MAX#?3)") or "DINO_MAX#3",
         "work_order_no": find(r"JOB[ \t]+NO[ \t]*:[ \t]*([^\r\n]*)"),
@@ -196,11 +198,16 @@ def parse_file():
         return parse_lines(fh)
 
 
-def parse_lines(source):
-    """Parse the buffered header and stream the remaining NC lines in program order."""
+def parse_lines(source, *, source_path=None, output_dir=None, on_block=None, on_event=None):
+    """Parse in program order, sending rows to callbacks or the existing CSV outputs."""
+    if (on_block is None) != (on_event is None):
+        raise ValueError("Provide both block and event callbacks")
+    write_csv = on_block is None
+    source_path = SOURCE if source_path is None else source_path
+    output_dir = OUTPUT if output_dir is None else output_dir
     header = list(islice(source, 80))
-    metadata = parse_metadata(header)
-    metadata.update({"line_count": 0, "source_size_bytes": SOURCE.stat().st_size})
+    metadata = parse_metadata(header, source_path)
+    metadata.update({"line_count": 0, "source_size_bytes": source_path.stat().st_size})
     file_name = metadata["file_name"]
 
     block_fields = [
@@ -239,18 +246,21 @@ def parse_lines(source):
     metadata["feed_distance"] = 0.0
     metadata["unknown_count"] = 0
 
-    with (OUTPUT / "nc_blocks.csv").open("w", newline="", encoding="utf-8-sig") as block_fh, \
-         (OUTPUT / "nc_events.csv").open("w", newline="", encoding="utf-8-sig") as event_fh, \
-         (OUTPUT / "parse_errors.csv").open("w", newline="", encoding="utf-8-sig") as error_fh, \
-         (OUTPUT / "nc_unparsed.csv").open("w", newline="", encoding="utf-8-sig") as unparsed_fh:
-        bw = csv.DictWriter(block_fh, fieldnames=block_fields); bw.writeheader()
-        ew = csv.DictWriter(event_fh, fieldnames=event_fields); ew.writeheader()
-        errw = csv.DictWriter(error_fh, fieldnames=["line_no", "raw_text", "error"]); errw.writeheader()
-        unw = csv.DictWriter(
-            unparsed_fh,
-            fieldnames=["file_name", "line_no", "nc_label", "nc_row_key", "raw_text", "reason"],
-        )
-        unw.writeheader()
+    with ExitStack() as files:
+        if write_csv:
+            def open_writer(name, fields):
+                """Open a detailed CSV and return its row writer."""
+                fh = files.enter_context((output_dir / name).open("w", newline="", encoding="utf-8-sig"))
+                writer = csv.DictWriter(fh, fieldnames=fields)
+                writer.writeheader()
+                return writer.writerow
+
+            on_block = open_writer("nc_blocks.csv", block_fields)
+            on_event = open_writer("nc_events.csv", event_fields)
+            on_error = open_writer("parse_errors.csv", ["line_no", "raw_text", "error"])
+            on_unparsed = open_writer(
+                "nc_unparsed.csv", ["file_name", "line_no", "nc_label", "nc_row_key", "raw_text", "reason"],
+            )
 
         line_no = 0
         for line_no, raw in enumerate(chain(header, source), 1):
@@ -314,8 +324,9 @@ def parse_lines(source):
                 errors.extend(update_coordinates(
                     body_no_comment, tokens, prev, q_parameters, axis_references=axis_references,
                 ))
-            for error in errors:
-                errw.writerow({"line_no": line_no, "raw_text": raw_text, "error": error})
+            if write_csv:
+                for error in errors:
+                    on_error({"line_no": line_no, "raw_text": raw_text, "error": error})
             spindle_command = tokens.get("S", [""])[-1] if is_linear or tool_call_match or re.match(r"^(?:M[34]\b|S[-+]?\d)", upper) else ""
             if spindle_command != "":
                 effective_spindle = spindle_command
@@ -360,7 +371,7 @@ def parse_lines(source):
                 if old:
                     for i, col in enumerate(("prev_x", "prev_y", "prev_z")):
                         row[col] = old[i]
-                bw.writerow(row)
+                on_block(row)
                 metadata["motion_block_count"] += 1
                 if distance != "":
                     metadata["total_move_distance"] += distance
@@ -371,7 +382,7 @@ def parse_lines(source):
                 else:
                     metadata["unresolved_distance_count"] += 1
                 for m_index, m_code in enumerate(tokens.get("M", []), 1):
-                    ew.writerow({
+                    on_event({
                         "file_name": file_name,
                         "line_no": line_no,
                         "nc_label": nc_label,
@@ -414,7 +425,7 @@ def parse_lines(source):
                 elif is_linear and not tokens.get("M"): event_type = "SETTING"
                 else: event_type = "M_CODE"
                 parsed_event = parse_event_fields(body_no_comment, tokens)
-                ew.writerow({
+                on_event({
                      "file_name": file_name,
                     "line_no": line_no,
                     "nc_label": nc_label,
@@ -446,14 +457,15 @@ def parse_lines(source):
                 metadata["event_count"] += 1
             elif body_no_comment and not body_no_comment.startswith(";") and not body_no_comment.startswith("*"):
                 metadata["unknown_count"] += 1
-                unw.writerow({
-                     "file_name": file_name,
-                    "line_no": line_no,
-                    "nc_label": nc_label,
-                    "nc_row_key": nc_row_key,
-                    "raw_text": raw_text,
-                    "reason": "unrecognized_nc_line",
-                })
+                if write_csv:
+                    on_unparsed({
+                         "file_name": file_name,
+                         "line_no": line_no,
+                         "nc_label": nc_label,
+                         "nc_row_key": nc_row_key,
+                         "raw_text": raw_text,
+                         "reason": "unrecognized_nc_line",
+                    })
 
             if cycle_call:
                 # Internal cycle axis motion is not part of the explicit L endpoint calculation.
@@ -464,11 +476,12 @@ def parse_lines(source):
     metadata["distance_known_ratio"] = metadata["known_distance_count"] / xyz_count if xyz_count else ""
     if metadata["unresolved_distance_count"] and not metadata["known_distance_count"]:
         metadata["total_move_distance"] = ""
-    with (OUTPUT / "file_metadata.csv").open("w", newline="", encoding="utf-8-sig") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(metadata))
-        writer.writeheader(); writer.writerow(metadata)
-    for name in ("nc_blocks.csv", "nc_events.csv", "nc_unparsed.csv", "file_metadata.csv", "parse_errors.csv"):
-        (OUTPUT / name).replace(OUTPUT / f"{SOURCE.name}_{name}")
+    if write_csv:
+        with (output_dir / "file_metadata.csv").open("w", newline="", encoding="utf-8-sig") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(metadata))
+            writer.writeheader(); writer.writerow(metadata)
+        for name in ("nc_blocks.csv", "nc_events.csv", "nc_unparsed.csv", "file_metadata.csv", "parse_errors.csv"):
+            (output_dir / name).replace(output_dir / f"{source_path.name}_{name}")
     return metadata
 
 

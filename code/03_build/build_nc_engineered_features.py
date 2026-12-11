@@ -59,16 +59,17 @@ MISSING_DETAIL_FIELDS = ["program_file", "program_id", "process_folder", "featur
 
 def effective_feed(row: dict[str, str], default_feed: str) -> str:
     """Read the effective Feed setting from one parsed NC movement block."""
-    return str(
-        row.get("feed_rate_effective")
-        or row.get("effective_feed_rate")
-        or default_feed
-    ).strip()
+    for field in ("feed_rate_effective", "effective_feed_rate"):
+        value = row.get(field)
+        if value not in (None, ""):
+            return str(value).strip()
+    return default_feed
 
 
 def effective_spindle(row: dict[str, str]) -> float | None:
     """Read the effective spindle speed from one parsed NC movement block."""
-    return to_float(row.get("spindle_speed_effective") or row.get("spindle_speed"))
+    value = row.get("spindle_speed_effective")
+    return to_float(row.get("spindle_speed") if value in (None, "") else value)
 
 
 def direction_from_row(row: dict[str, str]) -> tuple[tuple[float, float, float], float] | None:
@@ -152,7 +153,7 @@ def summarize_engineered_blocks(_fields):
                 if cosine < DIRECTION_CHANGE_COSINE:
                     stats["direction_change_count"] += 1
             previous_direction = direction
-        if row.get("cycle_call") == "1":
+        if row.get("cycle_call") in (1, "1"):
             previous_direction = None
 
     total_distance = float(stats["total_move_distance"])
