@@ -164,10 +164,10 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
             <option value="original">기본 순서</option><option value="error">절대 오차 큰 순</option>
           </select>
         </div>
-        <span class="support">차이 = 예측 − 실측</span>
+        <span class="support">차이 = 예측 − 실측 · 오차율 = 차이 ÷ 실측 × 100</span>
       </div>
       <div class="scroll" role="region" tabindex="0" aria-label="예측·실측 비교표">
-        <table><thead><tr><th scope="col">공정</th><th scope="col">프로그램</th><th scope="col" class="num">예측</th><th scope="col" class="num">실측</th><th scope="col" class="num">차이</th><th scope="col">비교 상태</th><th scope="col">학습 포함</th></tr></thead><tbody id="compare-rows"></tbody></table>
+        <table><thead><tr><th scope="col">공정</th><th scope="col">프로그램</th><th scope="col" class="num">예측</th><th scope="col" class="num">실측</th><th scope="col" class="num">차이</th><th scope="col" class="num">오차율 (%)</th><th scope="col">비교 상태</th><th scope="col">학습 포함</th></tr></thead><tbody id="compare-rows"></tbody></table>
       </div>
       <p class="status" id="compare-notice" role="status">비교가 가능한 프로그램의 학습 포함 여부를 선택할 수 있습니다.</p>
     </section>
@@ -1054,11 +1054,13 @@ function getComparisonRows() {
     const actual = actualResult ? (match.ambiguous ? null : actuals.get(match.key) ?? null) : program.actual ?? null;
     const review = match && !match.ambiguous ? reviews.get(match.key) : null;
     const difference = program.seconds === null || actual === null ? null : program.seconds - actual;
+    const relativeError = difference !== null && Number.isFinite(difference) && Number.isFinite(actual) && actual > 0
+      ? 100 * difference / actual : null;
     const outlier = difference !== null && Math.abs(difference) >= 600;
     const existingTraining = actualResult ? existing.has(match?.key) : program.existingTraining;
     const reviewable = !existingTraining && actual !== null &&
       (actualResult ? Array.isArray(actualResult.existing_training_ids) : isDemoWork() && difference !== null);
-    return {...program, actual, difference, outlier, existingTraining, reviewable, targetProgramId:targetIds.get(match?.key),
+    return {...program, actual, difference, relativeError, outlier, existingTraining, reviewable, targetProgramId:targetIds.get(match?.key),
       training: reviewable && (reviewSelections.get(match?.key || comparisonKey(program.path)) ?? !outlier),
       reviewReason: match?.ambiguous ? "동일 파일명 또는 경로 후보가 여러 개입니다. 공정 폴더를 포함해 선택하세요." : review?.reason,
       comparisonStatus: match?.ambiguous ? "공정 확인 필요" : difference === null ? (actual === null ? (review ? (review.status === "pending" ? "실측 보류" : "실측 제외") : "실측 대기") : "예측 대기") :
@@ -1116,6 +1118,8 @@ function renderComparison() {
     if (item.reviewReason) name.append(element("small",item.reviewReason));
     const diff = item.difference;
     const delta = diff === null ? "—" : (diff > 0 ? "+" : diff < 0 ? "−" : "") + duration(Math.abs(diff));
+    const rate = item.relativeError;
+    const percentage = rate === null ? "—" : (rate > 0 ? "+" : "") + rate.toFixed(1) + "%";
     const state = element("td");
     state.append(element("span",item.comparisonStatus,"badge " + (item.outlier ? "pending" : diff === null ? "" : "good")));
     const decision = element("td",item.existingTraining ? "기존 학습 포함" : "—");
@@ -1135,12 +1139,13 @@ function renderComparison() {
       decision.append(button);
     }
     row.append(element("td",item.process),name,element("td",duration(item.seconds),"num"),
-      element("td",duration(item.actual),"num"),element("td",delta,"num" + (diff > 0 ? " over" : diff < 0 ? " under" : "")),state,decision);
+      element("td",duration(item.actual),"num"),element("td",delta,"num" + (diff > 0 ? " over" : diff < 0 ? " under" : "")),
+      element("td",percentage,"num" + (rate > 0 ? " over" : rate < 0 ? " under" : "")),state,decision);
     tbody.append(row);
   }
   if (!shown.length) {
     const row = element("tr"), cell = element("td","선택한 조건에 맞는 프로그램이 없습니다.");
-    cell.colSpan = 7;
+    cell.colSpan = 8;
     row.append(cell);
     tbody.append(row);
   }
@@ -1154,10 +1159,10 @@ function downloadComparison() {
     [actualResult ? "실측 비교 · Model 2 run_5" : demo ? "실측 비교 · 시연용 가상 데이터" : "실측 비교 · Group K-fold 저장 결과"],
     ["작업",actualResult ? actualResult.work_order : source],
     ["예측 기준",demo ? "run_seconds_total" : "run_minutes_total (초로 환산)"],
-    ["차이","예측 − 실측"],[],
-    ["공정","프로그램","상대 경로","예측 (초)","실측 (초)","차이 (초)","비교 상태","학습 포함"],
+    ["차이","예측 − 실측"],["오차율 (%)","차이 ÷ 실측 × 100"],[],
+    ["공정","프로그램","상대 경로","예측 (초)","실측 (초)","차이 (초)","오차율 (%)","비교 상태","학습 포함"],
     ...rows.map(row => [row.process,row.name,row.path,row.seconds ?? "",row.actual ?? "",
-      row.difference ?? "",row.comparisonStatus,row.existingTraining ? "기존 학습 포함" :
+      row.difference ?? "",row.relativeError ?? "",row.comparisonStatus,row.existingTraining ? "기존 학습 포함" :
         row.reviewable ? (row.training ? "포함" : "제외") : ""]),
   ],"가동시간_실측_비교_" + (actualResult?.work_order || byId("work-order").value) + ".xlsx","실측 비교");
   byId("compare-notice").textContent = "비교표와 현재 학습 포함 여부를 엑셀에 담았습니다.";
