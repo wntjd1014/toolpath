@@ -7,6 +7,7 @@ r"""기존 NC 파싱 결과에서 작업번호별 XYZ 이동시간을 추정하�
 일부 프로그램만 검증: --program-id "3축정삭/SS44.H" 추가
 공정 폴더만 실행: --work-order 26M2270D_F03 --process-folder "B+15 정삭"
 저크를 고정한 코너 민감도 실험: --jerk-scale 2.0 --corner-speed-scale 1.1
+저크·코너를 고정한 가속도 민감도 실험: --jerk-scale 2.0 --corner-speed-scale 1.25 --acceleration-scale 1.25
 출력: 프로젝트의 analysis/bell_test/<작업번호>/run_###/estimate 아래에 비교·통계 CSV 저장
 단일 파일 실행: --blocks에 *_nc_blocks.csv 지정. 실측 회차가 없어 드웰은 미확인 처리한다.
 --blocks-out으로 이동 전용 상세 출력 가능.
@@ -755,14 +756,12 @@ def main():
     parser.add_argument("--corner-tolerance-mm", type=float, default=0.0,
                         help="프로그램 공차가 없거나 리셋된 구간의 기본 공차(mm)")
     parser.add_argument("--corner-speed-scale", type=float, default=1.0, help="코너 통과 속도 배율")
-    parser.add_argument("--acceleration-scale", type=float, default=1.0, help="가속도 한계 배율 (단독 변경)")
+    parser.add_argument("--acceleration-scale", type=float, default=1.0, help="가속도 한계 배율")
     parser.add_argument("--jerk-scale", type=float, default=1.0, help="저크 한계 배율")
     args = parser.parse_args()
     scales = ConstraintScales(args.corner_speed_scale, args.acceleration_scale, args.jerk_scale)
     if any(not math.isfinite(scale) or scale <= 0 for scale in asdict(scales).values()):
         parser.error("제약 배율은 양수인 유한한 수여야 합니다.")
-    if scales.acceleration_scale != 1.0 and (scales.corner_speed_scale != 1.0 or scales.jerk_scale != 1.0):
-        parser.error("가속도 배율을 변경할 때는 코너 속도와 저크 배율을 1.0으로 유지하세요.")
     tolerance = args.corner_tolerance_mm
     if not math.isfinite(tolerance) or tolerance < 0:
         parser.error("--corner-tolerance-mm은 0 이상의 유한한 수여야 합니다.")
