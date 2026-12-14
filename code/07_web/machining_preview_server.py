@@ -32,18 +32,23 @@ UPLOAD_LOCK = Lock()
 INVALID_PATH_CHARS = re.compile(r'[\x00-\x1f:*?"<>|]')
 WINDOWS_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.I)
 
-for directory in ("code", "code/01_nc", "code/03_build", "code/05_model/model2"):
+for directory in ("code", "code/01_nc", "code/03_build", "code/05_model", "code/05_model/model2"):
     sys.path.insert(0, str(WORK_ROOT / directory))
 
 from build_program_features import build_program_features
-from common.model2_training import TIME_FEATURE, aggregate_feed_time, cached_feed_time_minutes
+from common.model2_training import TIME_FEATURE, aggregate_feed_time, cached_feed_time_minutes, read_program_index
 from common.nc_block_rows import to_float
+from common.paths import ANALYSIS_DIR_NAME
 from common.program_ids import normalize_program_id
 from nc_parse_structured import parse_folder
+from common.pipeline import program_features, save_cache, validate_features
+from predict_nc_times import predict_program
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
 from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
+
+FEATURE_CACHE_PATH = WORK_ROOT / ANALYSIS_DIR_NAME / "cache" / "nc_program_features.csv"
 
 
 def nc_path(encoded_path):
@@ -136,7 +141,7 @@ def model_kfold_wape(model):
 
 
 def predict_upload(stream, length, path):
-    """Build Model 2 inputs in training order and return predicted seconds."""
+    """Preserve feature details in the response to the legacy single-file endpoint."""
     model = load_model()
     result = preprocess_upload(stream, length, path)
     feed = result["feed_time"][TIME_FEATURE]
@@ -151,6 +156,21 @@ def predict_upload(stream, length, path):
     if not math.isfinite(seconds):
         raise ValueError("유효한 예측 시간을 계산하지 못했습니다.")
     return {**result, "status": "predicted", "predicted_seconds": seconds}
+
+
+def predict_staged_program(source, relative_path, work_order, cache):
+    """Predict one staged NC program using the training pipeline's feature cache."""
+    program_id = normalize_program_id(relative_path)
+    key = work_order.strip().upper(), program_id
+    features, refreshed = program_features(source, key, cache)
+    validate_features(relative_path, features)
+    row = {**features, "process_folder": program_id.rpartition("/")[0],
+           TIME_FEATURE: float(features[TIME_FEATURE])}
+    _, minutes = predict_program(row, None, load_model())
+    if refreshed:
+        save_cache(FEATURE_CACHE_PATH, {key: features})
+        cache[key] = features
+    return minutes * 60
 
 
 def run_job(job, indices):
@@ -177,14 +197,14 @@ def run_job(job, indices):
                 with JOB_LOCK:
                     job.update(result=result, processed=1, succeeded=1)
             else:
+                cache = read_program_index(FEATURE_CACHE_PATH) if FEATURE_CACHE_PATH.exists() else {}
                 for index in indices:
                     row = job["files"][index]
                     started = time.time()
                     with JOB_LOCK:
                         job.update(current=row["path"], file_started=started)
                     try:
-                        with (root / str(index)).open("rb") as source:
-                            seconds = predict_upload(source, row["size"], Path(row["path"]))["predicted_seconds"]
+                        seconds = predict_staged_program(root / str(index), row["path"], job["work_order"], cache)
                     except Exception as exc:
                         print(f"Queued prediction failed for {row['path']}: {exc!r}", file=sys.stderr, flush=True)
                         reason = str(exc) if isinstance(exc, ValueError) else "NC 전처리 또는 모델 실행 오류. 서버 로그를 확인하세요."
