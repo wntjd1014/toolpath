@@ -39,7 +39,7 @@ from build_program_features import build_program_features
 from common.model2_training import TIME_FEATURE, aggregate_feed_time, cached_feed_time_minutes, read_program_index
 from common.nc_block_rows import to_float
 from common.paths import ANALYSIS_DIR_NAME
-from common.program_ids import normalize_program_id
+from common.program_ids import index_nc_files, normalize_program_id
 from nc_parse_structured import parse_folder
 from common.pipeline import program_features, save_cache, validate_features
 from predict_nc_times import predict_program
@@ -49,6 +49,29 @@ from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
 
 FEATURE_CACHE_PATH = WORK_ROOT / ANALYSIS_DIR_NAME / "cache" / "nc_program_features.csv"
+
+
+def infer_work_order(files):
+    """Resolve an upload manifest against the server's NC inventory when one job matches."""
+    matches = []
+    for job in (WORK_ROOT / "data").glob("*"):
+        nc_root = job / "nc data"
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", job.name) or not nc_root.is_dir():
+            continue
+        inventory = index_nc_files(nc_root)
+        by_name = {}
+        for key, source in inventory.items():
+            if source is not None:
+                by_name.setdefault(key.rsplit("/", 1)[-1], []).append(source)
+        for path, size in files:
+            candidates = by_name.get(path, []) if "/" not in path else [inventory.get(path)]
+            if not any(source is not None and source.stat().st_size == size for source in candidates):
+                break
+        else:
+            matches.append(job.name)
+            if len(matches) > 1:
+                return ""
+    return matches[0] if matches else ""
 
 
 def nc_path(encoded_path):
@@ -287,6 +310,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         """Read an NC file body and return the Model 2 prediction as JSON."""
         route = self.path.partition("?")[0]
+        if route == "/api/work-order":
+            self.identify_work_order()
+            return
         if route == "/api/jobs":
             self.create_browser_job()
             return
@@ -338,6 +364,31 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.send_json(200, result)
         finally:
             UPLOAD_LOCK.release()
+
+    def identify_work_order(self):
+        """Check relative NC paths and sizes without receiving NC contents."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1024 * 1024:
+                raise ValueError("작업 목록 크기가 올바르지 않습니다.")
+            self.connection.settimeout(30)
+            files = json.loads(self.rfile.read(length))
+            if not isinstance(files, list) or not 0 < len(files) <= 2000:
+                raise ValueError("파일 목록을 확인하세요.")
+            manifest = []
+            for row in files:
+                path, size = row["path"], row["size"]
+                if type(size) is not int or size <= 0:
+                    raise ValueError("파일 크기를 확인하세요.")
+                manifest.append((normalize_program_id(nc_path(quote(path)).as_posix()), size))
+            work = infer_work_order(manifest)
+        except (ValueError, TypeError, KeyError) as exc:
+            self.send_json(400, {"error": str(exc)})
+            return
+        except OSError:
+            self.send_json(503, {"error": "서버의 작업번호를 조회하지 못했습니다."})
+            return
+        self.send_json(200, {"work_order": work})
 
     def create_browser_job(self, append_to=None):
         """Validate a small manifest before reserving a queued job."""

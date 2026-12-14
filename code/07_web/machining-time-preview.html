@@ -299,6 +299,25 @@ function workFromPath(path) {
   return path.split("/").slice(0,-1).find(part => /^\d{2}M\d{4}[A-Z]_F\d+$/i.test(part))?.toUpperCase() || "";
 }
 
+// Fill the field from the server inventory if the picker did not expose the job folder.
+async function fillWorkFromInventory(incoming, view) {
+  if (location.protocol === "file:") return;
+  const input = byId("local-work-order");
+  try {
+    const response = await fetch("/api/work-order", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(incoming.map(row => ({path:row.path,size:row.file.size})))});
+    if (!response.ok) throw new Error();
+    const {work_order:work} = await response.json();
+    if (view !== activeView || input.value.trim() || incoming.length !== programs.length) return;
+    if (work) input.value = localWorkOrder = work;
+    render(work ? "작업번호 " + work + "을(를) 자동 입력했습니다." : "파일 정보만으로 작업번호를 확인할 수 없습니다. 작업번호 폴더를 선택하거나 직접 입력하세요.");
+  } catch {
+    if (view === activeView && !input.value.trim() && incoming.length === programs.length) {
+      render("서버에서 작업번호를 확인할 수 없습니다. 작업번호 폴더를 선택하거나 직접 입력하세요.");
+    }
+  }
+}
+
 // 작업별 포함 상태와 합계를 독립적으로 집계한다.
 function summarize(items) {
   const counts = {included:0, excluded:0, unavailable:0, failed:0, pending:0, total:0};
@@ -354,13 +373,17 @@ function registerFiles(files, replace) {
   const incoming = [], seen = new Set(newSelection ? [] : programs.map(row => uniqueKey(row.path)));
   const unfinished = newSelection ? [] : programs.filter(row => row.needsUpload);
   const root = replace ? (files[0]?.webkitRelativePath || "").split("/")[0] : "";
-  const work = replace ? workFromPath(root + "/") : "";
+  const rootWork = replace ? workFromPath(root + "/") : "";
+  const pathWorks = new Set(files.filter(file => /\.h$/i.test(file.name))
+    .map(file => workFromPath(file.webkitRelativePath || "")).filter(Boolean));
+  const work = rootWork || (pathWorks.size === 1 ? [...pathWorks][0] : "");
+  const previousWork = byId("local-work-order").value.trim();
   let unsupported = 0, duplicates = 0, restored = 0;
   for (const file of files) {
     if (!/\.h$/i.test(file.name)) { unsupported++; continue; }
     const parts = (file.webkitRelativePath || file.name).split("/");
     const ncRoot = replace ? parts.slice(0,-1).findIndex(part => /^nc[ _-]*data$/i.test(part.trim())) : -1;
-    if (work && ncRoot !== 1) continue;
+    if (rootWork && ncRoot !== 1) continue;
     let relative = ncRoot >= 0 ? parts.slice(ncRoot + 1) : replace && parts.length > 1 ? parts.slice(1) : parts;
     if (replace && relative.length === 1 && root && !/^nc[ _-]*data$|^\d{2}M\d{4}[A-Z]_F\d+$/i.test(root)) {
       relative = [root, ...relative];
@@ -387,8 +410,8 @@ function registerFiles(files, replace) {
       programs = [];
       initialTotal = 0;
       selectedFolder = root || (replace ? "선택한 폴더" : "");
-      localWorkOrder = work;
-      byId("local-work-order").value = work;
+      localWorkOrder = work || (!replace ? previousWork : "");
+      byId("local-work-order").value = localWorkOrder;
       source = selectedFolder ? folders.open + " · " + selectedFolder : folders.added;
       reviewSelections.clear();
     }
@@ -400,12 +423,16 @@ function registerFiles(files, replace) {
     render(restored + "개 파일을 다시 연결했습니다. 남은 파일을 선택한 뒤 예측을 시작하세요.");
     return;
   }
-  if (work && !incoming.length) {
+  if (rootWork && !incoming.length) {
     render("선택한 작업번호 폴더의 nc data에서 .H 파일을 찾지 못했습니다.");
     return;
   }
   render("등록 " + incoming.length + "건" + (duplicates ? " · 중복 " + duplicates + "건" : "") +
     (unsupported ? " · 다른 확장자 " + unsupported + "건" : "") + (incoming.length ? " · 파일 목록과 작업번호를 확인하세요." : " · 작업 목록을 유지했습니다."));
+  if (incoming.length && !byId("local-work-order").value.trim()) {
+    render("작업번호 확인 중…");
+    void fillWorkFromInventory([...programs],activeView);
+  }
 }
 
 const jobStorageKey = "machining-preview.jobs.v1";
