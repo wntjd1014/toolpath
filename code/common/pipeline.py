@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import math
+import os
 import sys
 from tempfile import NamedTemporaryFile
 from pathlib import Path
@@ -22,6 +23,15 @@ from train_model1 import make_folds, to_float
 FEATURE_FIELDS = (*training.PIPELINE_FEATURES, training.TIME_FEATURE)
 CACHE_FIELDS = ("work_order", "program_id", "source_hash", *FEATURE_FIELDS)
 CACHE_VERSION = b"nc-program-features-v1\0"
+
+
+def training_paths(work_root, analysis_root=None, cache_path=None):
+    """Resolve the same training data locations for the command line and web."""
+    root = Path(work_root).expanduser().resolve()
+    analysis = Path(analysis_root or os.environ.get("TOOLPATH_ANALYSIS_ROOT") or root / ANALYSIS_DIR_NAME).expanduser()
+    analysis = (root / analysis).resolve()
+    cache = Path(cache_path or os.environ.get("TOOLPATH_FEATURE_CACHE") or analysis / "cache" / "nc_program_features.csv").expanduser()
+    return analysis, (root / cache).resolve()
 
 
 def source_hash(path):
@@ -122,7 +132,8 @@ def save_cache(path, updates):
         lock.unlink()
 
 
-def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, confirmed_targets=None):
+def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, confirmed_targets=None,
+                       saved_baseline=None, baseline_keys=()):
     """Join confirmed runtimes to validated program features in training order."""
     target_paths = [get_reviewed_target_path(analysis_root, job) for job in work_orders] if confirmed_targets is None else []
     targets = confirmed_targets if confirmed_targets is not None else {
@@ -132,19 +143,39 @@ def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, con
     roots, programs = {}, {}
     for job in work_orders:
         nc_root = get_dataset_paths(job, work_root=work_root).nc_root
-        if not nc_root.is_dir():
+        if not nc_root.is_dir() and saved_baseline is None:
             raise FileNotFoundError(f"NC folder not found: {nc_root}")
         roots[job] = nc_root
         programs.update({(job, key): path for key, path in index_nc_files(nc_root).items()})
     keys = list(targets)
-    missing = [key for key in keys if not programs.get(key)]
-    if missing:
-        raise ValueError(f"Missing or duplicate raw NC programs: {missing}")
-
+    duplicates = [key for key in keys if key in programs and programs[key] is None]
+    if duplicates:
+        raise ValueError(f"중복된 원본 NC 프로그램: {duplicates}")
     cache = training.read_program_index(cache_path) if cache_path.exists() else {}
+    fallback = dict(saved_baseline or {})
+    for key in baseline_keys:
+        cached = cache.get(key)
+        if key not in programs and key not in fallback and cached:
+            validate_features(key[1], cached)
+            folder, _, name = key[1].rpartition("/")
+            fallback[key] = ({
+                **{field:cached[field] for field in training.PIPELINE_FEATURES},
+                "work_order":key[0], "_work_order":key[0], "program_id":key[1],
+                "process_folder":folder, "program_file":name, training.PIPELINE_TARGET:targets[key],
+            }, float(cached[training.TIME_FEATURE]))
+    missing = [key for key in keys if key not in programs and key not in fallback]
+    if missing:
+        raise ValueError(f"원본 NC 또는 기존 학습 특성 누락 {len(missing)}건. 원본: "
+                         f"{work_root / 'data'}/<작업번호>/nc data. 캐시: {cache_path}. 예: {missing[:10]}")
+
     updates, rows, feed = {}, [], []
     for index, key in enumerate(keys, 1):
         job, _ = key
+        if key not in programs:
+            row, feed_minutes = fallback[key]
+            rows.append(row)
+            feed.append(feed_minutes)
+            continue
         path = programs[key]
         relative = path.relative_to(roots[job])
         features, refreshed = program_features(path, key, cache)
@@ -185,8 +216,9 @@ def main():
     ):
         parser.error("--work-orders must contain unique work order names")
     work_root = args.work_root.resolve()
-    analysis_root = (args.analysis_root or work_root / ANALYSIS_DIR_NAME).resolve()
-    cache_path = (args.cache or analysis_root / "cache" / "nc_program_features.csv").resolve()
+    analysis_root, cache_path = training_paths(
+        work_root, args.analysis_root.resolve() if args.analysis_root else None, args.cache.resolve() if args.cache else None,
+    )
     output = args.output.resolve()
     reference = args.reference_cv.resolve() if args.reference_cv else None
     if bool(reference) != bool(args.reference_datasets):

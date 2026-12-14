@@ -39,10 +39,10 @@ for directory in ("code", "code/01_nc", "code/03_build", "code/05_model", "code/
 from build_program_features import build_program_features
 from common.model2_training import TIME_FEATURE, aggregate_feed_time, cached_feed_time_minutes, read_program_index
 from common.nc_block_rows import to_float
-from common.paths import ANALYSIS_DIR_NAME
 from common.program_ids import index_nc_files, normalize_program_id
 from nc_parse_structured import parse_folder
-from common.pipeline import prepare_cached_run, program_features, reference_rows, save_cache, validate_features
+from common.pipeline import prepare_cached_run, program_features, reference_rows, save_cache, training_paths, validate_features
+from common import model2_training as training
 from predict_nc_times import predict_program
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
@@ -50,9 +50,9 @@ from train_model import train_and_save
 from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
 
-FEATURE_CACHE_PATH = WORK_ROOT / ANALYSIS_DIR_NAME / "cache" / "nc_program_features.csv"
+TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(WORK_ROOT)
 MODEL_REGISTRY_ROOT = Path(os.environ.get("TOOLPATH_WEB_MODEL_ROOT") or
-                           WORK_ROOT / ANALYSIS_DIR_NAME / "web_models").expanduser().resolve()
+                           TRAINING_ANALYSIS_ROOT / "web_models").expanduser().resolve()
 MODEL_FILES = {MODEL_PATH.name, MODEL_PATH.name.replace("_with_process", "_without_process"),
                "metrics.csv", "cv_predictions.csv", "model2_performance_metrics.json"}
 
@@ -273,22 +273,69 @@ def predict_staged_program(source, relative_path, work_order, cache):
     return minutes * 60
 
 
+def saved_training_features(analysis, reference, baseline):
+    """Restore missing baseline NC features from a complete, matching saved training cohort."""
+    entries = reference_rows(reference)
+    if baseline != {key: minutes for key, minutes, _ in entries}:
+        return {}
+    sources = training.reviewed_model2_root(analysis) / "nc_engineered"
+    jobs = sorted({work for work, _ in baseline})
+    files = [sources / f"model1_training_{work}.csv" for work in jobs]
+    if not all(path.is_file() for path in files):
+        return {}
+    fields, rows = training.load_training_datasets(files, training.PIPELINE_TARGET)
+    if not set(training.PIPELINE_FEATURES) <= set(fields):
+        return {}
+    lookup = {}
+    for row in rows:
+        key = row["_work_order"].strip().upper(), normalize_program_id(row["program_id"])
+        if key in lookup:
+            return {}
+        lookup[key] = row
+    if any(key not in lookup or to_float(lookup[key][training.PIPELINE_TARGET]) != minutes
+           for key, minutes in baseline.items()):
+        return {}
+    return {key:(lookup[key], feed) for key, _, feed in entries}
+
+
+def compare_validation(reference, metrics):
+    """Align validation summaries by process and split, retaining cohort sizes."""
+    with reference.with_name("metrics.csv").open(encoding="utf-8-sig", newline="") as source:
+        baseline = {(row["process_mode"], row["validation"]):row for row in csv.DictReader(source)}
+    comparisons = []
+    for row in metrics:
+        previous = baseline.get((row["process_mode"], row["validation"]))
+        if previous is None:
+            continue
+        comparisons.append({"before":previous, "after":row})
+    return comparisons
+
+
 def train_job(job, targets, baseline, reference):
     """Fit a separate candidate on the saved targets plus selected reviewed rows."""
-    analysis = FEATURE_CACHE_PATH.parent.parent
+    analysis = TRAINING_ANALYSIS_ROOT
     output = MODEL_REGISTRY_ROOT / "candidates" / f"candidate_{job['id']}"
     with JOB_LOCK:
         job.update(state="running", started=time.time(), current="특성 확인 및 모델 학습")
     try:
         confirmed = {**baseline, **targets}
         jobs = sorted({work for work, _ in confirmed})
-        inputs = prepare_cached_run(WORK_ROOT, analysis, jobs, FEATURE_CACHE_PATH, confirmed_targets=confirmed)
+        fallback = saved_training_features(analysis, reference, baseline)
+        inputs = prepare_cached_run(WORK_ROOT, analysis, jobs, FEATURE_CACHE_PATH, confirmed_targets=confirmed,
+                                    saved_baseline=fallback, baseline_keys=baseline)
         inputs[0]["reference_run"] = str(reference)
         inputs[0]["additional_targets"] = [{"work_order": work, "program_id": pid, "run_minutes_total": minutes}
                                            for (work, pid), minutes in targets.items()]
-        train_and_save(output, *inputs)
-        with (output / "metrics.csv").open(encoding="utf-8-sig", newline="") as source:
-            result = {"version": output.name, "output": str(output), "rows": len(inputs[1]), "metrics": list(csv.DictReader(source))}
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".training-", dir=output.parent) as temporary:
+            staged = Path(temporary) / output.name
+            train_and_save(staged, *inputs)
+            metrics = training.read_csv(staged / "metrics.csv")
+            comparison = compare_validation(reference, metrics)
+            registered_model(staged)
+            staged.rename(output)
+        result = {"version":output.name, "output":str(output), "rows":len(inputs[1]),
+                  "metrics":metrics, "comparison":comparison}
         with JOB_LOCK:
             job.update(state="done", result=result, succeeded=1, processed=1)
     except Exception as exc:
@@ -389,7 +436,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     except (OSError, ValueError, KeyError, TypeError, AttributeError):
                         continue
                     models.append({**info, "kind":kind})
-            self.send_json(200, {"models":models, "root":str(MODEL_REGISTRY_ROOT)})
+            self.send_json(200, {"models":models, "root":str(MODEL_REGISTRY_ROOT),
+                                 "nc_root":str(WORK_ROOT / "data"), "analysis_root":str(TRAINING_ANALYSIS_ROOT),
+                                 "feature_cache":str(FEATURE_CACHE_PATH)})
             return
         lookup = re.fullmatch(r"/api/jobs/([a-f0-9]{32})", route)
         if lookup:

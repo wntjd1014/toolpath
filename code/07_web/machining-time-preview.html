@@ -146,7 +146,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
     <section class="stats" aria-label="실측 비교 요약">
       <article class="panel stat"><span>비교 가능</span><strong id="compare-matched">0개</strong><span class="support">예측값과 실측값 보유</span></article>
       <article class="panel stat"><span>비교 대기</span><strong id="compare-unmatched">0개</strong><span class="support">예측시간 또는 실측시간 대기</span></article>
-      <article class="panel stat"><span>오차 확인 필요</span><strong id="compare-outliers">0개</strong><span class="support">절대 오차 10분 이상</span></article>
+      <article class="panel stat"><span>오차 확인 필요</span><strong id="compare-outliers">0개</strong><span class="support">절대 오차율 5% 이상</span></article>
       <article class="panel stat"><span>신규 학습 선택</span><strong id="compare-included">0개</strong><span class="support">추가 학습에 보낼 프로그램</span></article>
     </section>
     <section class="panel results demo-program-list" aria-labelledby="compare-results-title">
@@ -214,6 +214,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
         <button type="button" class="primary" id="training-start">추가 학습 시작</button></div>
       </div>
       <p id="training-progress" class="support" role="status"></p>
+      <div id="training-performance"></div>
     </section>
   </main>
   <main id="management" hidden>
@@ -243,7 +244,6 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
         <input id="admin-model-folder" type="file" webkitdirectory multiple hidden></div>
       <p id="admin-model-upload-status" class="support" role="status"></p>
       <p id="admin-model-storage" class="support"></p>
-      <div id="admin-registered-models"></div>
     </section>
     <section class="panel admin-section" aria-labelledby="admin-data-title">
       <div class="topline" style="padding:0">
@@ -1067,7 +1067,7 @@ function getComparisonRows() {
     const difference = program.seconds === null || actual === null ? null : program.seconds - actual;
     const relativeError = difference !== null && Number.isFinite(difference) && Number.isFinite(actual) && actual > 0
       ? 100 * difference / actual : null;
-    const outlier = difference !== null && Math.abs(difference) >= 600;
+    const outlier = relativeError !== null && Math.abs(relativeError) >= 5;
     const existingTraining = actualResult ? existing.has(match?.key) : program.existingTraining;
     const reviewable = !existingTraining && actual !== null &&
       (actualResult ? Array.isArray(existingIds) : isDemoWork() && difference !== null);
@@ -1231,6 +1231,20 @@ function renderTraining() {
   byId("training-download").disabled = demo || !selected;
   byId("training-progress").textContent = trainingState?.message || (selected ? "선택한 실측 후보를 학습에 추가할 수 있습니다." :
     "실측 비교에서 확정된 프로그램을 검토하세요.");
+  const performance = byId("training-performance");
+  performance.replaceChildren();
+  if (trainingState?.comparison?.length) {
+    performance.append(element("p","기준 모델과 새 모델의 검증 데이터가 다릅니다. 실제 개선 여부는 두 모델을 같은 미학습 데이터에서 평가해야 합니다.","support"));
+    for (const {before,after} of trainingState.comparison) {
+      const mae = Number(after.mae_minutes) - Number(before.mae_minutes);
+      const wape = Number(after.wape_percent) - Number(before.wape_percent);
+      const signed = value => (value > 0 ? "+" : "") + value.toFixed(2);
+      performance.append(element("p",(after.process_mode === "with_process" ? "공정 포함" : "공정 제외") +
+        " · " + snapshotNames[after.validation] + " · " + before.rows + " → " + after.rows + "행" +
+        " · MAE " + Number(before.mae_minutes).toFixed(2) + " → " + Number(after.mae_minutes).toFixed(2) + "분 (" + signed(mae) + ")" +
+        " · WAPE " + Number(before.wape_percent).toFixed(2) + " → " + Number(after.wape_percent).toFixed(2) + "% (" + signed(wape) + "%p)","support"));
+    }
+  }
 }
 
 // Start training, then poll the server for progress and validation metrics.
@@ -1256,9 +1270,9 @@ async function startTraining() {
     const scores = result.metrics.map(row => (row.process_mode === "with_process" ? "공정 포함" : "공정 제외") + " " +
       snapshotNames[row.validation] + " K=" + row.folds + " · MAE " + Number(row.mae_minutes).toFixed(2) +
       "분 · WAPE " + Number(row.wape_percent).toFixed(2) + "%");
-    trainingState = {state:"done",message:["학습 완료 · " + result.version + " · " + result.rows + "행",
+    trainingState = {state:"done",comparison:result.comparison,message:["학습 완료 · " + result.version + " · " + result.rows + "행",
       "저장 위치 " + result.output, ...scores].join(" / ")};
-    void refreshTrainingModels();
+    await refreshTrainingModels();
   } catch (error) {
     trainingState = {state:"failed",message:error.message};
   }
@@ -1321,7 +1335,8 @@ async function refreshActiveModel() {
       element("td",model.training_rows + "행","num"),element("td",mae,"num"),
       element("td",Number.isFinite(model.kfold_wape_percent) ? model.kfold_wape_percent.toFixed(2) + "%" : "확인 불가","num"),
       element("td","—"));
-    byId("admin-versions").replaceChildren(record);
+    record.dataset.activeModel = "true";
+    renderModelVersions(record);
     byId("admin-model-note").textContent = "현재 예측 모델의 일반 교차검증 결과입니다.";
   } catch (error) {
     version.className = "badge bad";
@@ -1332,6 +1347,30 @@ async function refreshActiveModel() {
 
 // 관리 화면에 서버 검증 정보를 표시할 영역을 준비한다.
 const trainingModels = new Map();
+
+// Keep the operating model and selectable training models in one version table.
+function renderModelVersions(active = byId("admin-versions").querySelector("[data-active-model]")) {
+  const rows = [...trainingModels].map(([key,item]) => {
+    const row = element("tr"), action = element("td");
+    const selected = byId("training-baseline").value === key;
+    const button = element("button",selected ? "선택됨" : "학습 기준으로 선택");
+    button.type = "button";
+    button.setAttribute("aria-pressed",String(selected));
+    button.onclick = () => {
+      byId("training-baseline").value = key;
+      reviewSelections.clear();
+      renderModelVersions();
+    };
+    action.append(button);
+    row.append(element("td",item.id + (item.kind === "candidates" ? " · 학습 결과" : " · 등록")),
+      element("td","일반 K-fold · K=" + item.folds),
+      element("td",item.rows + "행 / " + Object.keys(item.programs).length + "개 작업번호","num"),
+      element("td",Number.isFinite(item.mae) ? item.mae.toFixed(2) + "분" : "—","num"),
+      element("td",Number.isFinite(item.wape) ? item.wape.toFixed(2) + "%" : "—","num"),action);
+    return row;
+  });
+  byId("admin-versions").replaceChildren(...(active ? [active,...rows] : rows));
+}
 
 // Refresh registered baselines and candidate runs from the server.
 async function refreshTrainingModels(preferred) {
@@ -1346,16 +1385,9 @@ async function refreshTrainingModels(preferred) {
     select.replaceChildren(new Option("run_5 (운영)",""), ...[...trainingModels].map(([key,item]) =>
       new Option(item.id + " · " + item.rows + "행 · " + Object.keys(item.programs).length + "개 작업번호",key)));
     select.value = trainingModels.has(selected) ? selected : "";
-    byId("admin-model-storage").textContent = "서버 저장 경로 · " + listing.root;
-    byId("admin-registered-models").replaceChildren(...[...trainingModels].map(([key,item]) => {
-      const line = element("p",item.id + " · " + Object.keys(item.programs).join(", ") + " · " + item.rows +
-        "행 · K=" + item.folds + " · MAE " + (item.mae ?? "—") + "분 · WAPE " + (item.wape ?? "—") + "%","support");
-      const button = element("button","학습 기준으로 선택");
-      button.type = "button";
-      button.onclick = () => {select.value = key; reviewSelections.clear(); window.location.hash = "#training";};
-      line.append(button);
-      return line;
-    }));
+    byId("admin-model-storage").textContent = "모델 저장 · " + listing.root + " / NC 원본 · " + listing.nc_root +
+      " / 학습 분석 · " + listing.analysis_root + " / 특성 캐시 · " + listing.feature_cache;
+    renderModelVersions();
     if (!byId("training").hidden) renderTraining();
   } catch (error) {
     byId("admin-model-storage").textContent = error.message;
@@ -1399,7 +1431,7 @@ function renderManagement() {
   const badge = byId("admin-mode");
   badge.textContent = "서버 모델 정보";
   badge.className = "badge good";
-  byId("admin-versions").replaceChildren();
+  renderModelVersions();
   byId("admin-model-note").textContent = "현재 예측 모델의 검증 기록을 조회합니다.";
   void refreshTrainingModels();
 }
@@ -1519,7 +1551,7 @@ byId("compare-search").oninput = renderComparison;
 byId("compare-export").onclick = downloadComparison;
 byId("training-filter").onchange = renderTraining;
 byId("training-start").onclick = startTraining;
-byId("training-baseline").onchange = () => { reviewSelections.clear(); renderTraining(); };
+byId("training-baseline").onchange = () => { reviewSelections.clear(); renderTraining(); renderModelVersions(); };
 byId("admin-upload-model").onclick = () => byId("admin-model-folder").click();
 byId("admin-model-folder").onchange = event => {
   if (event.target.files.length) void uploadModelFolder([...event.target.files]);
