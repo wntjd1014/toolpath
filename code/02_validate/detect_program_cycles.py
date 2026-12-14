@@ -239,7 +239,7 @@ def merge_segment(target: dict[str, object], source: dict[str, object]) -> None:
 
 def detect_segments(
     samples_path: Path, valid_programs: set[str], dwell_lines: dict[str, set[int]] | None = None,
-    *, work_order: str,
+    *, work_order: str, progress=None,
 ) -> tuple[dict[str, list[dict[str, object]]], dict[str, dict[str, object]], float]:
     """Observe program visits and line decreases in the actual controller timeline."""
     segments: dict[str, list[dict[str, object]]] = defaultdict(list)
@@ -247,6 +247,7 @@ def detect_segments(
     ordered_rows = []
     source_run_seconds = 0.0
     first_rows_by_id: dict[int, int] = {}
+    sample_bytes = samples_path.stat().st_size if progress else 0
 
     with samples_path.open("r", encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source)
@@ -254,6 +255,8 @@ def detect_segments(
         if missing:
             raise ValueError(f"{samples_path}: 누락 컬럼: {', '.join(sorted(missing))}")
         for row_number, row in enumerate(reader, start=2):
+            if progress and row_number % 5000 == 0:
+                progress("실측 샘플 읽기", min(source.buffer.tell(), sample_bytes), sample_bytes)
             sample_id, errors = check_sample_identity(row, row_number, work_order, first_rows_by_id)
             if errors:
                 details = ", ".join(f"{column}={row.get(column)!r} ({detail})" for _, column, detail in errors)
@@ -281,10 +284,14 @@ def detect_segments(
             )
 
     first_rows_by_id.clear()
+    if progress:
+        progress("정렬 및 가공 구간 분석", 0, len(ordered_rows))
     ordered_rows.sort(key=lambda item: (item[0], item[1]))
     visits = {}
     dwell_lines = dwell_lines or {}
-    for epoch, _, machine, program_key, name, file_name, tracked, line, run_inc, cut_inc, tool_no in ordered_rows:
+    for position, (epoch, _, machine, program_key, name, file_name, tracked, line, run_inc, cut_inc, tool_no) in enumerate(ordered_rows, 1):
+        if progress and position % 5000 == 0:
+            progress("가공 구간 분석", position - 1, len(ordered_rows))
         active_program, visit_no = visits.get(machine, (None, 0))
         if active_program != program_key:
             visit_no += 1
@@ -310,6 +317,8 @@ def detect_segments(
             state["segment"] = new_segment(sample, reason, reset_from)
             segments[key].append(state["segment"])
         add_sample(state["segment"], sample)
+    if progress:
+        progress("가공 구간 분석", len(ordered_rows), len(ordered_rows))
     return segments, states, source_run_seconds
 
 
@@ -501,11 +510,13 @@ def write_csv(path: Path, rows: list[dict[str, object]], fields: list[str]) -> N
         writer.writerows({field: row.get(field, "") for field in fields} for row in rows)
 
 
-def process_work_order(work_order: str, runtime_root: Path | None = None) -> tuple[int, int, int]:
+def process_work_order(work_order: str, runtime_root: Path | None = None, *, progress=None) -> tuple[int, int, int]:
     """Detect and export cycle-level runtime summaries for one work order."""
     paths = get_dataset_paths(work_order, runtime_root=runtime_root)
     samples_path = paths.runtime_csv_root / "runtime_samples.csv"
     output_root = paths.analysis_root / "validation"
+    if progress:
+        progress("NC 원본 및 실행 기록 확인", 0, 0)
     index = nc_index(paths.nc_root)
     source_index = {
         file_name: [
@@ -519,7 +530,12 @@ def process_work_order(work_order: str, runtime_root: Path | None = None) -> tup
     )
     dwell_lines = {name: set().union(*(item.get("dwell_labels", set()) for item in candidates))
                    for name, candidates in index.items()}
-    provisional, states, source_run_seconds = detect_segments(samples_path, set(index), dwell_lines, work_order=work_order)
+    if progress:
+        progress("실측 샘플 읽기", 0, 0)
+    options = {"progress":progress} if progress else {}
+    provisional, states, source_run_seconds = detect_segments(samples_path, set(index), dwell_lines, work_order=work_order, **options)
+    if progress:
+        progress("공정 매칭", 0, 0)
     tool_index = {item["source_file"]: item.get("tool_calls", set())
                   for candidates in index.values() for item in candidates}
     rpm_index = {item["source_file"]: item.get("tool_rpms", {})
@@ -534,7 +550,11 @@ def process_work_order(work_order: str, runtime_root: Path | None = None) -> tup
     cycle_rows: list[dict[str, object]] = []
     event_rows: list[dict[str, object]] = []
 
-    for key, segments in provisional.items():
+    if progress:
+        progress("프로그램별 가공 회차 계산", 0, len(provisional))
+    for index_in_stage, (key, segments) in enumerate(provisional.items()):
+        if progress and index_in_stage:
+            progress("프로그램별 가공 회차 계산", index_in_stage, len(provisional))
         meta = states[key]["meta"]
         candidates = index[meta["program_file"].casefold()]
         cycles, events = resolve_program_cycles(segments, candidates)

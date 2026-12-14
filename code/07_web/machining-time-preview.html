@@ -26,6 +26,8 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
   .work-context{margin:24px 9px 0;min-width:0}.work-context label{display:block;margin-bottom:4px;color:#dfeaf2;font-size:.88rem;font-weight:700}.work-context select{width:100%}
   .work-context p{color:#dfeaf2;font-size:.88rem;overflow-wrap:anywhere}
   #new-work-btn{margin-top:10px}
+  #actual-progress-panel{border:1px solid var(--line);background:var(--soft);padding:12px;margin-top:12px;border-radius:8px}
+  #actual-progress-panel progress{display:block;width:100%;margin-top:6px}
   .prediction-run{margin-top:16px;padding-top:15px;border-top:1px solid var(--line)}
   .prediction-run .controls{align-items:center;margin-top:9px}
   .prediction-run progress{display:block;width:100%;height:12px;margin:10px 0;accent-color:var(--teal)}
@@ -49,7 +51,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
     <nav class="screen-nav" aria-label="가공 운영 메뉴">
       <a href="#prediction" id="nav-prediction" aria-current="page">가공 시간 예측</a>
       <a href="#comparison" id="nav-comparison">실측 비교</a>
-      <a href="#training" id="nav-training">추가 학습 후보 검토</a>
+      <a href="#training" id="nav-training">추가 학습</a>
       <a href="#management" id="nav-management">관리</a>
     </nav>
   </aside>
@@ -134,9 +136,16 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
         <form id="actual-form" class="controls">
           <label for="actual-work-order">실측 작업번호</label>
           <input id="actual-work-order" class="comparison-search" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,79}" required placeholder="예: 26M4230D_F03">
+          <label id="actual-server-folder-label" for="actual-server-folder" hidden>서버 실측 폴더</label>
+          <select id="actual-server-folder" hidden></select>
           <button id="actual-start" class="primary" type="submit" disabled>실측 전처리 시작</button>
           <button id="actual-download" type="button" disabled>실측 Target CSV 다운로드</button>
         </form>
+        <div class="prediction-run" id="actual-progress-panel" hidden>
+          <strong id="actual-progress-label" role="status"></strong>
+          <progress id="actual-progress" aria-label="현재 실측 전처리 단계 진행률"></progress>
+          <p id="actual-timing" class="support"></p>
+        </div>
         <p id="actual-status" class="support admin-hint" role="status"></p>
         <p id="actual-upload-error" class="support admin-hint" role="alert"></p>
       </section>
@@ -287,7 +296,10 @@ const trainingSample = Array.from({length:70}, (_,index) => {
 const reviewSelections = new Map();
 const actualNames = ["runtime_samples.csv","runtime_program_executions.csv","machining_telemetry.csv"];
 let actualSelection = null, actualResult = null;
-const screenTitles = {prediction:"가공 시간 예측", comparison:"실측 비교", training:"추가 학습 후보 검토", management:"관리"};
+let actualFolderRequest = 0;
+const screenTitles = {prediction:"가공 시간 예측", comparison:"실측 비교", training:"추가 학습", management:"관리"};
+let actualProgress = null;
+let uploadProgress = null;
 const adminStorageKey = "machining-time-preview.admin.v1";
 const adminState = readAdminState();
 
@@ -317,7 +329,10 @@ async function fillWorkFromInventory(incoming, view) {
     if (!response.ok) throw new Error();
     const {work_order:work, paths = []} = await response.json();
     if (view !== activeView || input.value.trim() !== hint || incoming.some(row => !programs.includes(row))) return false;
-    if (work && !hint) input.value = localWorkOrder = work;
+    if (work && !hint) {
+      input.value = localWorkOrder = work;
+      void connectActualFolder(work);
+    }
     const known = new Set(programs.filter(row => !incoming.includes(row)).map(row => uniqueKey(row.path)));
     let duplicates = 0;
     incoming.forEach((row,index) => {
@@ -362,8 +377,10 @@ function isDemoWork() { return !programs.some(row => row.uploaded) && byId("work
 function loadSelectedWork() {
   if (submitting) return;
   activeView++;
+  actualFolderRequest++;
   activeJob = predictionJobId = actualCompanionId = "";
-  actualResult = actualSelection = null;
+  actualResult = actualSelection = actualProgress = null;
+  byId("actual-server-folder").hidden = byId("actual-server-folder-label").hidden = true;
   selectedFolder = localWorkOrder = "";
   predictionRun = null;
   byId("local-work-order").value = "";
@@ -437,6 +454,7 @@ function registerFiles(files, replace) {
       selectedFolder = root || (replace ? "선택한 폴더" : "");
       localWorkOrder = work || (!replace ? previousWork : "");
       byId("local-work-order").value = localWorkOrder;
+      if (localWorkOrder) void connectActualFolder(localWorkOrder);
       source = selectedFolder ? folders.open + " · " + selectedFolder : folders.added;
       reviewSelections.clear();
     }
@@ -477,7 +495,7 @@ function rememberJobs() {
 
 // Read a server snapshot or surface its error message.
 async function jobRequest(path, options) {
-  const response = await fetch("/api/jobs" + path,options);
+  const response = await fetch("/api/jobs" + path,{cache:"no-store",...options});
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.error || "서버 응답 오류 (" + response.status + ")");
@@ -532,6 +550,7 @@ async function openSelectedWork() {
 function applyJob(data) {
   if (data.id !== activeJob && data.id !== predictionJobId && data.id !== actualCompanionId) return;
   if (data.kind === "actual") {
+    actualProgress = {...data, clockOffset:data.now * 1000 - Date.now()};
     byId("actual-work-order").value = data.work_order;
     byId("actual-status").textContent = data.state === "done" ? "실측 전처리 완료 · " + data.result.targets.length + "개" :
       data.state === "failed" ? data.error : data.state === "running" ? "실측 전처리 중" :
@@ -561,7 +580,7 @@ function applyJob(data) {
   source = localWorkOrder + " · " + selectedFolder;
   initialTotal = programs.reduce((total,row) => total + (row.seconds ?? 0),0);
   predictionRun = data.state === "uploading" ? null : {running:data.state === "running" || data.state === "queued", count:data.count,
-    queued:data.state === "queued", processed:data.processed, succeeded:data.succeeded, current:data.current,
+    queued:data.state === "queued", processed:data.processed, succeeded:data.succeeded, current:data.current, stage:data.progress?.stage,
     started:(data.started ?? data.now)*1000, finished:data.finished ? data.finished*1000 : null,
     fileStarted:(data.file_started ?? data.now)*1000, successBytes:data.success_bytes, successSeconds:data.success_seconds,
     remainingBytes:data.remaining_bytes, serverClock:true, clockOffset:data.now*1000 - Date.now()};
@@ -605,12 +624,14 @@ async function pollJob(id) {
 async function openJob(id) {
   if (submitting || !jobs[id]) return;
   const view = ++activeView;
+  actualFolderRequest++;
   activeJob = id;
   renderJobList();
   predictionJobId = "";
   actualCompanionId = "";
   actualResult = null;
-  actualSelection = null;
+  actualSelection = actualProgress = null;
+  byId("actual-server-folder").hidden = byId("actual-server-folder-label").hidden = true;
   reviewSelections.clear();
   programs = [];
   localWorkOrder = "";
@@ -645,6 +666,9 @@ async function openJob(id) {
 async function submitJob(work, kind, name, inputs, appendTo = "") {
   if (submitting) return;
   submitting = true;
+  uploadProgress = {kind, count:inputs.length, processed:0, current:"", started:Date.now(),
+    bytes:0, totalBytes:inputs.reduce((sum,row) => sum + row.file.size,0)};
+  if (kind === "actual") renderComparison();
   renderJobList();
   let appendAccepted = Boolean(appendTo && !inputs.length);
   let sendingPath = "";
@@ -665,14 +689,22 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
     const received = new Set(staged?.received);
     for (const [index,row] of inputs.entries()) {
       const uploadIndex = staged.upload_indices?.[index] ?? index;
-      if (received.has(uploadIndex)) continue;
+      if (received.has(uploadIndex)) {
+        uploadProgress.processed++;
+        uploadProgress.bytes += row.file.size;
+        continue;
+      }
       sendingPath = row.path;
+      uploadProgress.current = row.path;
       const status = "파일 전송 " + (index + 1) + "/" + inputs.length + " · " + row.path;
       byId(kind === "actual" ? "actual-status" : "notice").textContent = status;
       await jobRequest("/" + id + "/" + uploadIndex,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:row.file});
+      uploadProgress.processed++;
+      uploadProgress.bytes += row.file.size;
       sendingPath = "";
     }
     const result = await jobRequest("/" + id + "/start",{method:"POST"});
+    uploadProgress = null;
     jobs[id].state = result.state;
     rememberJobs();
     applyJob(result);
@@ -695,7 +727,9 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
     byId(status).textContent = sendingPath ? "전송 실패 · " + sendingPath + " · " + reason : "작업 요청 실패 · " + reason;
   } finally {
     submitting = false;
+    uploadProgress = null;
     render();
+    if (kind === "actual") renderComparison();
     renderJobList();
   }
 }
@@ -704,6 +738,7 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
 function renderPredictionProgress() {
   const run = predictionRun;
   const progress = byId("prediction-progress");
+  if (renderUploadProgress("prediction",progress,"prediction-progress-label","prediction-timing")) return;
   progress.max = run?.count || 1;
   progress.value = run?.processed || 0;
   if (!run) {
@@ -724,9 +759,60 @@ function renderPredictionProgress() {
   byId("prediction-progress-label").textContent =
     (run.retry ? "재시도" : "예측") + " · 처리 " + run.processed + "/" + run.count + "개 (" + percent +
     "%) · 성공 " + run.succeeded + "개 · 실패 " + (run.processed - run.succeeded) + "개" +
-    (run.current ? " · 현재 " + run.current : "");
+    (run.current ? " · " + (run.stage || "처리 중") + " · " + run.current : "");
   byId("prediction-timing").textContent = "경과 " + duration(elapsed) + " · 예상 남은 시간 " +
     (!run.running ? duration(0) : remaining === null ? "추정 중" : remaining < 1 ? "1초 미만 또는 처리 중" : duration(remaining));
+}
+
+// Show completed transfer counts separately from server processing.
+function renderUploadProgress(kind, bar, label, timing) {
+  const upload = uploadProgress;
+  if (upload?.kind !== kind) return false;
+  const elapsed = (Date.now() - upload.started) / 1000;
+  bar.max = upload.count || 1;
+  bar.value = upload.processed;
+  byId(label).textContent = "파일 전송 · " + upload.processed + "/" + upload.count + "개" +
+    (upload.current ? " · " + upload.current : "");
+  const remaining = upload.bytes ? elapsed * (upload.totalBytes - upload.bytes) / upload.bytes : null;
+  byId(timing).textContent = "경과 " + duration(elapsed) + " · 예상 전송 남은 시간 " +
+    (remaining === null ? "추정 중" : duration(Math.max(0,remaining)));
+  return true;
+}
+
+// Show real counts and an estimate for the current measurable preprocessing stage.
+function renderActualProgress() {
+  const panel = byId("actual-progress-panel"), bar = byId("actual-progress");
+  panel.hidden = !actualProgress && uploadProgress?.kind !== "actual";
+  bar.hidden = false;
+  if (panel.hidden || renderUploadProgress("actual",bar,"actual-progress-label","actual-timing")) return;
+  const data = actualProgress, step = data.progress;
+  const now = data.finished ? data.finished * 1000 : Date.now() + data.clockOffset;
+  const elapsed = data.started ? Math.max(0,(now - data.started * 1000) / 1000) : 0;
+  bar.hidden = data.state === "failed";
+  if (data.state === "done") {
+    bar.max = bar.value = 1;
+    byId("actual-progress-label").textContent = "실측 전처리 완료 · 확정 " + (data.result?.targets.length ?? 0) + "개";
+    byId("actual-timing").textContent = "총 경과 " + duration(elapsed);
+    return;
+  }
+  const label = data.state === "queued" ? "실측 전처리 대기열" : data.state === "failed" ? "실측 전처리 실패" :
+    data.state === "uploading" ? "실측 파일 전송 미완료" : step?.stage || "실측 전처리 시작";
+  const total = step?.total || 0;
+  if (total && data.state === "running") {
+    bar.max = total;
+    bar.value = step.processed;
+  } else {
+    bar.removeAttribute("value");
+  }
+  const bytes = step?.stage === "실측 샘플 읽기";
+  const units = value => bytes ? (value / 1048576).toFixed(1) : value.toLocaleString();
+  byId("actual-progress-label").textContent = label + (total && data.state === "running" ?
+    " · " + units(step.processed) + "/" + units(total) + (bytes ? " MiB" : "") +
+    " (" + Math.floor(step.processed * 100 / total) + "%)" : "");
+  const remaining = data.state === "running" && total && step.processed ?
+    Math.max(0,(now / 1000 - step.started) * (total - step.processed) / step.processed) : null;
+  byId("actual-timing").textContent = "경과 " + duration(elapsed) + " · 현재 단계 예상 남은 시간 " +
+    (remaining === null ? "추정 중" : duration(remaining));
 }
 
 // Submit a new prediction or retry only the failed files retained by the server.
@@ -754,6 +840,7 @@ async function startPrediction(retry) {
   if (programs.some(row => row.needsUpload && !row.file) ||
       (!inputs.length && !programs.some(row => row.pendingAppend))) return;
   localWorkOrder = work;
+  void connectActualFolder(work);
   await submitJob(work,"prediction",selectedFolder || "개별 파일",inputs,predictionJobId);
 }
 
@@ -1030,6 +1117,8 @@ function actualComparisonKeys(programs, inventory) {
 // 필수 파일 세 개를 확인하고 전처리 전까지 브라우저에 보관한다.
 function selectActualFiles(files, folder) {
   if (submitting || !files.length) return;
+  actualFolderRequest++;
+  byId("actual-server-folder").hidden = byId("actual-server-folder-label").hidden = true;
   const selected = actualNames.map(name => files.filter(file => file.name.toLowerCase() === name));
   const invalid = selected.flatMap((matches,index) => matches.length !== 1 || !matches[0].size
     ? [actualNames[index] + (matches.length > 1 ? " 중복" : matches.length ? " 빈 파일" : " 누락")] : []);
@@ -1046,6 +1135,55 @@ function selectActualFiles(files, folder) {
   renderComparison();
 }
 
+// Resolve a confirmed work number to a server-side log bundle.
+async function connectActualFolder(work, replace = false) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(work)) return;
+  if (uploadProgress?.kind === "actual" || ["queued","running"].includes(actualProgress?.state)) return;
+  const input = byId("actual-work-order"), select = byId("actual-server-folder");
+  if (!replace && actualSelection?.files && input.value.trim().toUpperCase() === work.toUpperCase()) return;
+  if (!replace && actualSelection?.server && actualSelection.work === work) return;
+  const request = ++actualFolderRequest;
+  input.value = work;
+  actualSelection = null;
+  select.hidden = byId("actual-server-folder-label").hidden = true;
+  byId("actual-selection").textContent = "서버 실측 폴더 확인 중";
+  byId("actual-status").textContent = "";
+  byId("actual-upload-error").textContent = "";
+  renderComparison();
+  try {
+    const response = await fetch("/api/actual-folders/" + encodeURIComponent(work),{cache:"no-store"});
+    const data = await response.json();
+    if (request !== actualFolderRequest || input.value.trim() !== work) return;
+    if (!response.ok) throw new Error(data.error || "서버 실측 폴더 확인 실패");
+    const complete = data.folders.filter(folder => !folder.missing.length && !folder.empty.length);
+    if (!complete.length) {
+      const details = data.folders.map(folder => folder.path + " · " +
+        [...folder.missing.map(name => name + " 누락"), ...folder.empty.map(name => name + " 빈 파일")].join(", "));
+      byId("actual-selection").textContent = "연결 가능한 서버 실측 폴더가 없습니다.";
+      byId("actual-upload-error").textContent = details.join(" / ") || "서버 가공 폴더가 없습니다. 필수 CSV 3개를 직접 선택할 수 있습니다.";
+      return;
+    }
+    const choose = () => {
+      const folder = complete.find(item => item.id === select.value);
+      actualSelection = folder ? {server:true, work, name:folder.path, folderId:folder.id} : null;
+      byId("actual-selection").textContent = folder ? folder.path + " · 필수 CSV 3개 확인" : "서버 실측 폴더를 선택하세요.";
+      byId("actual-status").textContent = folder ? "실측 전처리 시작을 누르세요." : "";
+      renderComparison();
+    };
+    select.replaceChildren(new Option("폴더 선택",""), ...complete.map(folder => new Option(folder.path,folder.id)));
+    select.value = complete.length === 1 ? complete[0].id : "";
+    select.hidden = byId("actual-server-folder-label").hidden = complete.length === 1;
+    select.onchange = choose;
+    choose();
+  } catch (error) {
+    if (request !== actualFolderRequest || input.value.trim() !== work) return;
+    byId("actual-selection").textContent = "서버 실측 폴더를 확인하지 못했습니다.";
+    byId("actual-upload-error").textContent = error.message;
+  } finally {
+    if (request === actualFolderRequest) renderComparison();
+  }
+}
+
 // Submit the selected actual-time sources using the same worker queue.
 async function prepareActual() {
   if (submitting || !actualSelection) return;
@@ -1053,6 +1191,32 @@ async function prepareActual() {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(work)) return;
   const {name,files} = actualSelection;
   byId("actual-upload-error").textContent = "";
+  if (actualSelection.server) {
+    if (actualSelection.work !== work) return;
+    const folderId = actualSelection.folderId;
+    submitting = true;
+    byId("actual-status").textContent = "서버에 실측 전처리를 요청하는 중";
+    renderComparison();
+    try {
+      const response = await fetch("/api/actual-folders/start",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({work_order:work,folder_id:folderId})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "실측 전처리 요청 실패");
+      jobs[data.id] = {work,kind:"actual",name,state:data.state};
+      activeJob = data.id;
+      actualCompanionId = "";
+      rememberJobs();
+      applyJob(data);
+      void pollJob(data.id);
+    } catch (error) {
+      byId("actual-upload-error").textContent = error.message;
+    } finally {
+      submitting = false;
+      renderJobList();
+      renderComparison();
+    }
+    return;
+  }
   await submitJob(work,"actual",name,files.map((file,index) => ({path:actualNames[index],file})));
 }
 
@@ -1096,6 +1260,7 @@ function getComparisonRows() {
 
 // 현재 비교표와 검토 상태를 그린다.
 function renderComparison() {
+  renderActualProgress();
   const rows = getComparisonRows();
   const matched = rows.filter(row => row.difference !== null);
   const counts = {matched:matched.length, unmatched:rows.length - matched.length,
@@ -1106,8 +1271,11 @@ function renderComparison() {
   badge.textContent = actualResult ? "업로드 실측 결과" : source === folders.saved ? "저장된 검증 결과" :
     source === folders.example ? "시연용 가상 데이터" : "실측 연결 대기";
   badge.className = "badge " + (actualResult || source === folders.saved ? "good" : "pending");
-  byId("actual-folder-btn").disabled = byId("actual-files-btn").disabled = byId("actual-work-order").disabled = submitting;
-  byId("actual-start").disabled = submitting || !actualSelection ||
+  const actualRunning = uploadProgress?.kind === "actual" || ["queued","running"].includes(actualProgress?.state);
+  byId("actual-folder-btn").disabled = byId("actual-files-btn").disabled = byId("actual-work-order").disabled =
+    byId("actual-server-folder").disabled = submitting || actualRunning;
+  byId("actual-start").textContent = actualRunning ? "실측 전처리 진행 중" : "실측 전처리 시작";
+  byId("actual-start").disabled = submitting || actualRunning || !actualSelection ||
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(byId("actual-work-order").value.trim());
   byId("actual-download").disabled = !actualResult;
   byId("compare-work").textContent = (actualResult ? "실측 작업번호 " + actualResult.work_order : source) + " · 프로그램 " + rows.length + "개";
@@ -1231,7 +1399,19 @@ function renderTraining() {
     const row = element("tr"), name = element("td",item.name), state = element("td");
     if (item.path !== item.name) name.append(element("small",item.path));
     const style = item.training || item.existingTraining ? "good" : item.trainingStatus === "unmatched" ? "" : "pending";
-    state.append(element("span",stateLabels[item.trainingStatus],"badge " + style));
+    if (item.reviewable) {
+      const toggle = element("button",item.training ? "학습 포함" : "학습 제외","badge " + style);
+      toggle.type = "button";
+      toggle.setAttribute("aria-pressed",String(item.training));
+      toggle.setAttribute("aria-label",item.name + " 학습 포함");
+      toggle.onclick = () => {
+        reviewSelections.set(comparisonKey(item.targetProgramId || item.path),!item.training);
+        renderTraining();
+      };
+      state.append(toggle);
+    } else {
+      state.append(element("span",stateLabels[item.trainingStatus],"badge " + style));
+    }
     row.append(element("td",item.process),name,element("td",duration(item.actual),"num"),state,element("td",item.trainingReason || "—"));
     tbody.append(row);
   }
@@ -1392,9 +1572,10 @@ const trainingModels = new Map();
 function modelDownloads(model) {
   const path = "/api/model-files/" + model.split("/").map(encodeURIComponent).join("/") + "/";
   return [["모델 결과 JSON","model2_performance_metrics.json"],["검증 지표 CSV","metrics.csv"]].map(([label,name]) => {
-    const link = element("a",label);
-    link.href = path + name;
-    return link;
+    const button = element("button",label + " 다운로드");
+    button.type = "button";
+    button.onclick = () => { window.location.assign(path + name); };
+    return button;
   });
 }
 
@@ -1548,7 +1729,12 @@ function showScreen() {
   }
   document.title = screenTitles[display] + " | 가공 운영";
   if (display === "prediction") render();
-  if (display === "comparison") renderComparison();
+  if (display === "comparison") {
+    renderComparison();
+    if (!actualSelection && localWorkOrder && !["queued","running"].includes(actualProgress?.state)) {
+      void connectActualFolder(localWorkOrder);
+    }
+  }
   if (display === "training") {
     renderTraining();
     void refreshTrainingModels();
@@ -1601,6 +1787,7 @@ for (const id of ["actual-folder","actual-files"]) {
   };
 }
 byId("actual-work-order").oninput = renderComparison;
+byId("actual-work-order").onchange = () => { void connectActualFolder(byId("actual-work-order").value.trim(),true); };
 byId("actual-form").onsubmit = event => { event.preventDefault(); prepareActual(); };
 byId("actual-download").onclick = () => {
   if (actualResult) saveBlob(new Blob(["\uFEFF",actualResult.csv],{type:"text/csv;charset=utf-8"}),actualResult.filename);
@@ -1628,9 +1815,11 @@ renderJobList();
 byId("new-work-btn").onclick = () => {
   if (submitting) return;
   activeView++;
+  actualFolderRequest++;
   activeJob = predictionJobId = actualCompanionId = "";
   selectedFolder = localWorkOrder = "";
-  predictionRun = actualResult = actualSelection = null;
+  predictionRun = actualResult = actualSelection = actualProgress = null;
+  byId("actual-server-folder").hidden = byId("actual-server-folder-label").hidden = true;
   programs = [];
   initialTotal = 0;
   source = "새 작업";
@@ -1649,7 +1838,10 @@ const resumeJob = rememberedJob && jobs[rememberedJob] ? rememberedJob :
   Object.keys(jobs).reverse().find(id => ["running","queued"].includes(jobs[id].state));
 if (resumeJob) openJob(resumeJob);
 for (const [id,job] of Object.entries(jobs)) if (id !== resumeJob && ["running","queued"].includes(job.state)) pollJob(id);
-setInterval(() => { if (predictionRun?.running && !byId("prediction").hidden) renderPredictionProgress(); },1000);
+setInterval(() => {
+  if ((predictionRun?.running || uploadProgress?.kind === "prediction") && !byId("prediction").hidden) renderPredictionProgress();
+  if ((actualProgress || uploadProgress?.kind === "actual") && !byId("comparison").hidden) renderActualProgress();
+},1000);
 </script>
 </body>
 </html>

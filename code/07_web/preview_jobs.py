@@ -38,7 +38,7 @@ def create_job(work, kind, files):
                "files": files, "received": set(), "receiving": set(), "updated": now,
                "started": None, "finished": None, "current": "", "processed": 0, "count": len(files),
                "succeeded": 0, "success_seconds": 0, "success_bytes": 0, "remaining_bytes": 0,
-               "file_started": None, "result": None, "error": "", "stage_start": 0,
+               "file_started": None, "result": None, "error": "", "stage_start": 0, "progress": None,
                "temp": TemporaryDirectory(prefix="preview-job-")}
         JOBS[job["id"]] = job
         return job
@@ -76,6 +76,6 @@ def snapshot(job):
     """Copy public job status without temporary paths or unreceived bodies."""
     with LOCK:
         keys = ("id", "work_order", "kind", "state", "started", "finished", "current", "processed", "count",
-                "succeeded", "success_seconds", "success_bytes", "remaining_bytes", "file_started", "result", "error")
+                "succeeded", "success_seconds", "success_bytes", "remaining_bytes", "file_started", "result", "error", "progress")
         return {**{key: job[key] for key in keys}, "files": [dict(file) for file in job["files"]],
                 "received": sorted(job["received"]), "append_start": job.get("append_start"), "now": time.time()}

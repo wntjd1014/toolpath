@@ -133,29 +133,31 @@ def save_cache(path, updates):
 
 
 def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, confirmed_targets=None,
-                       saved_baseline=None, baseline_keys=()):
+                       saved_baseline=None, baseline_keys=(), packaged_baseline=None):
     """Join confirmed runtimes to validated program features in training order."""
     target_paths = [get_reviewed_target_path(analysis_root, job) for job in work_orders] if confirmed_targets is None else []
     targets = confirmed_targets if confirmed_targets is not None else {
         (job, key): minutes for job, path in zip(work_orders, target_paths, strict=True)
         for key, minutes in read_reviewed_targets(path, job).items()
     }
+    packaged = packaged_baseline or {}
+    pending_keys = [key for key in targets if key not in packaged]
     roots, programs = {}, {}
-    for job in work_orders:
+    for job in sorted({key[0] for key in pending_keys}):
         nc_root = get_dataset_paths(job, work_root=work_root).nc_root
         if not nc_root.is_dir() and saved_baseline is None:
             raise FileNotFoundError(f"NC folder not found: {nc_root}")
         roots[job] = nc_root
         programs.update({(job, key): path for key, path in index_nc_files(nc_root).items()})
     keys = list(targets)
-    duplicates = [key for key in keys if key in programs and programs[key] is None]
+    duplicates = [key for key in pending_keys if key in programs and programs[key] is None]
     if duplicates:
         raise ValueError(f"중복된 원본 NC 프로그램: {duplicates}")
     cache = training.read_program_index(cache_path) if cache_path.exists() else {}
     fallback = dict(saved_baseline or {})
     for key in baseline_keys:
         cached = cache.get(key)
-        if key not in programs and key not in fallback and cached:
+        if key not in packaged and key not in programs and key not in fallback and cached:
             validate_features(key[1], cached)
             folder, _, name = key[1].rpartition("/")
             fallback[key] = ({
@@ -163,7 +165,7 @@ def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, con
                 "work_order":key[0], "_work_order":key[0], "program_id":key[1],
                 "process_folder":folder, "program_file":name, training.PIPELINE_TARGET:targets[key],
             }, float(cached[training.TIME_FEATURE]))
-    missing = [key for key in keys if key not in programs and key not in fallback]
+    missing = [key for key in pending_keys if key not in programs and key not in fallback]
     if missing:
         raise ValueError(f"원본 NC 또는 기존 학습 특성 누락 {len(missing)}건. 원본: "
                          f"{work_root / 'data'}/<작업번호>/nc data. 캐시: {cache_path}. 예: {missing[:10]}")
@@ -171,8 +173,8 @@ def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, con
     updates, rows, feed = {}, [], []
     for index, key in enumerate(keys, 1):
         job, _ = key
-        if key not in programs:
-            row, feed_minutes = fallback[key]
+        if key in packaged or key not in programs:
+            row, feed_minutes = packaged[key] if key in packaged else fallback[key]
             rows.append(row)
             feed.append(feed_minutes)
             continue

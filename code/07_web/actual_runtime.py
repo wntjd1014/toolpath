@@ -54,20 +54,49 @@ def actual_paths(work_root, work_order):
     return paths
 
 
-def build_actual_target(work_root, work_order, runtime_root):
+def find_actual_folders(work_root, work_order):
+    """List complete and incomplete log bundles below the work order's machining directory."""
+    root = actual_paths(work_root, work_order).machining_root.resolve()
+    folders = []
+    if not root.is_dir():
+        return folders
+    for directory in (root, *(path for path in root.rglob("*") if path.is_dir())):
+        if not directory.resolve().is_relative_to(root):
+            continue
+        missing, empty = [], []
+        present = 0
+        for name in ACTUAL_FILES:
+            path = directory / name
+            if not path.is_file() or not path.resolve().is_relative_to(root):
+                missing.append(name)
+            else:
+                present += 1
+                if not path.stat().st_size:
+                    empty.append(name)
+        if directory == root or present:
+            folders.append({"id":directory.relative_to(root).as_posix(), "path":str(directory),
+                            "missing":missing, "empty":empty})
+    return folders
+
+
+def build_actual_target(work_root, work_order, runtime_root, *, progress=None, code_root=None):
     """Run the existing cycle detector and automatic review in isolation."""
     paths = actual_paths(work_root, work_order)
-    for name in ACTUAL_FILES:
+    for index, name in enumerate(ACTUAL_FILES):
+        if progress:
+            progress("실측 입력 검증", index, len(ACTUAL_FILES))
         validate_actual_csv(runtime_root / name, work_order)
 
     # Give this isolated copy of the detector temporary outputs and the existing NC source.
-    detector = runpy.run_path(str(work_root / "code/02_validate/detect_program_cycles.py"))
+    detector = runpy.run_path(str((code_root or work_root / "code") / "02_validate/detect_program_cycles.py"))
     detect = detector["process_work_order"]
     detect.__globals__["get_dataset_paths"] = lambda job, runtime_root=None: replace(
         paths, runtime_root=runtime_root, runtime_csv_root=runtime_root, analysis_root=runtime_root,
     )
-    detect(work_order, runtime_root)
+    detect(work_order, runtime_root, progress=progress)
 
+    if progress:
+        progress("실측 검토 자료 읽기", 0, 0)
     validation = runtime_root / "validation"
     groups = defaultdict(list)
     for row in read_cycles(validation / "program_cycle_details.csv"):
@@ -75,8 +104,13 @@ def build_actual_target(work_root, work_order, runtime_root):
     indexed = read_runtime(runtime_root / "runtime_samples.csv", groups)
     terminal_returns = read_terminal_returns(validation / "program_cycle_events.csv", work_order)
     nc_files = index_nc_files(paths.nc_root)
-    reviews = [review_program(work_order, group, indexed, nc_files, 10.0, terminal_returns=terminal_returns)
-               for group in groups.values()]
+    reviews = []
+    for group in groups.values():
+        if progress:
+            progress("프로그램별 실측 확정", len(reviews), len(groups))
+        reviews.append(review_program(work_order, group, indexed, nc_files, 10.0, terminal_returns=terminal_returns))
+    if progress:
+        progress("실측 결과 저장", 0, 0)
     filename = f"reviewed_program_target_{work_order}.csv"
     targets = convert_review_rows(reviews, work_order, filename)
     output = io.StringIO(newline="")
