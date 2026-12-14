@@ -178,7 +178,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
   </main>
   <main id="training" hidden>
     <header>
-      <div><h1>추가 학습 후보 검토</h1><p class="subtitle" id="training-subtitle">확정된 실측 데이터에서 후보를 선택하고 검토 목록을 내보냅니다.</p></div>
+      <div><h1>추가 학습</h1><p class="subtitle" id="training-subtitle">확정된 실측 후보를 선택해 새 모델을 학습합니다.</p></div>
       <span class="badge good" id="training-badge">학습 데이터 확인</span>
     </header>
     <section class="panel source" aria-labelledby="training-source-title">
@@ -208,8 +208,9 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
     </section>
     <section class="panel training-run" aria-labelledby="training-run-title">
       <div class="topline" style="padding:0">
-        <div><h2 id="training-run-title">후보 내보내기</h2><p class="support" id="training-plan"></p></div>
-        <button type="button" class="primary" id="training-start">선택 후보 다운로드</button>
+        <div><h2 id="training-run-title">모델 학습</h2><p class="support" id="training-plan"></p></div>
+        <div class="controls"><button type="button" id="training-download">선택 후보 다운로드</button>
+        <button type="button" class="primary" id="training-start">추가 학습 시작</button></div>
       </div>
       <p id="training-progress" class="support" role="status"></p>
     </section>
@@ -301,21 +302,41 @@ function workFromPath(path) {
 
 // Fill the field from the server inventory if the picker did not expose the job folder.
 async function fillWorkFromInventory(incoming, view) {
-  if (location.protocol === "file:") return;
+  if (location.protocol === "file:") return false;
   const input = byId("local-work-order");
+  const hint = input.value.trim();
   try {
     const response = await fetch("/api/work-order", {method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(incoming.map(row => ({path:row.path,size:row.file.size})))});
+      body:JSON.stringify({work_order:hint,files:incoming.map(row => ({path:row.path,size:row.file.size}))})});
     if (!response.ok) throw new Error();
-    const {work_order:work} = await response.json();
-    if (view !== activeView || input.value.trim() || incoming.length !== programs.length) return;
-    if (work) input.value = localWorkOrder = work;
-    render(work ? "작업번호 " + work + "을(를) 자동 입력했습니다." : "파일 정보만으로 작업번호를 확인할 수 없습니다. 작업번호 폴더를 선택하거나 직접 입력하세요.");
+    const {work_order:work, paths = []} = await response.json();
+    if (view !== activeView || input.value.trim() !== hint || incoming.some(row => !programs.includes(row))) return false;
+    if (work && !hint) input.value = localWorkOrder = work;
+    const known = new Set(programs.filter(row => !incoming.includes(row)).map(row => uniqueKey(row.path)));
+    let duplicates = 0;
+    incoming.forEach((row,index) => {
+      const path = paths[index];
+      if (!path) return;
+      const key = uniqueKey(path);
+      if (known.has(key)) {
+        programs = programs.filter(item => item !== row);
+        duplicates++;
+        return;
+      }
+      known.add(key);
+      row.path = path;
+      row.process = path.split("/").slice(0,-1).join("/") || "미지정";
+    });
+    render(duplicates ? "이미 등록된 프로그램 " + duplicates + "개를 제외했습니다." : work ?
+      "작업번호와 확인된 공정 경로를 반영했습니다." : hint ? "서버에서 공정 경로를 확인하지 못했습니다." :
+      "파일 정보만으로 작업번호를 확인할 수 없습니다. 작업번호 폴더를 선택하거나 직접 입력하세요.");
+    return Boolean(work);
   } catch {
     if (view === activeView && !input.value.trim() && incoming.length === programs.length) {
       render("서버에서 작업번호를 확인할 수 없습니다. 작업번호 폴더를 선택하거나 직접 입력하세요.");
     }
   }
+  return false;
 }
 
 // 작업별 포함 상태와 합계를 독립적으로 집계한다.
@@ -384,10 +405,8 @@ function registerFiles(files, replace) {
     const parts = (file.webkitRelativePath || file.name).split("/");
     const ncRoot = replace ? parts.slice(0,-1).findIndex(part => /^nc[ _-]*data$/i.test(part.trim())) : -1;
     if (rootWork && ncRoot !== 1) continue;
-    let relative = ncRoot >= 0 ? parts.slice(ncRoot + 1) : replace && parts.length > 1 ? parts.slice(1) : parts;
-    if (replace && relative.length === 1 && root && !/^nc[ _-]*data$|^\d{2}M\d{4}[A-Z]_F\d+$/i.test(root)) {
-      relative = [root, ...relative];
-    }
+    const relative = ncRoot >= 0 ? parts.slice(ncRoot + 1) :
+      replace && rootWork ? parts.slice(1) : parts;
     const path = relative.join("/");
     const key = uniqueKey(path);
     if (unfinished.length) {
@@ -429,9 +448,10 @@ function registerFiles(files, replace) {
   }
   render("등록 " + incoming.length + "건" + (duplicates ? " · 중복 " + duplicates + "건" : "") +
     (unsupported ? " · 다른 확장자 " + unsupported + "건" : "") + (incoming.length ? " · 파일 목록과 작업번호를 확인하세요." : " · 작업 목록을 유지했습니다."));
-  if (incoming.length && !byId("local-work-order").value.trim()) {
+  if (incoming.length && (!byId("local-work-order").value.trim() || !replace)) {
     render("작업번호 확인 중…");
-    void fillWorkFromInventory([...programs],activeView);
+    pendingInventory = fillWorkFromInventory(byId("local-work-order").value.trim() ? incoming :
+      programs.filter(row => row.file && row.state === "pending"),activeView);
   }
 }
 
@@ -440,6 +460,8 @@ let jobs = {};
 try { jobs = JSON.parse(localStorage.getItem(jobStorageKey)) || {}; } catch {}
 let activeJob = "", predictionJobId = "", actualCompanionId = "", submitting = false, activeView = 0;
 const polling = new Set();
+let pendingInventory = null;
+let trainingState = null;
 
 // Keep only private job IDs and display labels in this browser.
 function rememberJobs() {
@@ -635,7 +657,7 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
       if (previous) {
         try {
           const other = await jobRequest("/" + previous,{cache:"no-store"});
-          if (other.result) actualResult = {...other.result,name:jobs[previous].name};
+          if (other.result) actualResult = {...other.result,name:jobs[previous].name,jobId:previous};
         } catch {}
       }
     }
@@ -684,6 +706,9 @@ function renderPredictionProgress() {
 // Submit a new prediction or retry only the failed files retained by the server.
 async function startPrediction(retry) {
   if (submitting || predictionRun?.running) return;
+  const view = activeView;
+  await pendingInventory;
+  if (view !== activeView || submitting || predictionRun?.running) return;
   const work = byId("local-work-order").value.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(work)) {
     byId("notice").textContent = "작업번호에는 영문, 숫자, 밑줄, 하이픈만 사용할 수 있습니다.";
@@ -1185,9 +1210,41 @@ function renderTraining() {
     row.append(cell);
     tbody.append(row);
   }
-  byId("training-start").disabled = demo || !selected;
-  byId("training-progress").textContent = selected ? "후보 목록을 내려받아 별도 학습 단계에 사용하세요." :
-    "실측 비교에서 확정된 프로그램을 검토하세요.";
+  const running = ["submitting","queued","running"].includes(trainingState?.state);
+  byId("training-start").disabled = demo || !selected || !actualResult?.jobId || running;
+  byId("training-download").disabled = demo || !selected;
+  byId("training-progress").textContent = trainingState?.message || (selected ? "선택한 실측 후보를 학습에 추가할 수 있습니다." :
+    "실측 비교에서 확정된 프로그램을 검토하세요.");
+}
+
+// Start training, then poll the server for progress and validation metrics.
+async function startTraining() {
+  if (byId("training-start").disabled) return;
+  const ids = trainingRows().filter(row => row.training && row.targetProgramId).map(row => row.targetProgramId);
+  if (!ids.length) return;
+  trainingState = {state:"submitting",message:"학습 요청 중"};
+  renderTraining();
+  try {
+    const response = await fetch("/api/training",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({actual_job_id:actualResult.jobId,program_ids:ids})});
+    let data = await response.json();
+    if (!response.ok) throw new Error(data.error || "학습 요청 실패");
+    while (["queued","running"].includes(data.state)) {
+      trainingState = {state:data.state,message:data.state === "queued" ? "서버 대기열" : "특성 확인 및 모델 학습 중"};
+      renderTraining();
+      await new Promise(resolve => setTimeout(resolve,1500));
+      data = await jobRequest("/" + data.id,{cache:"no-store"});
+    }
+    if (data.state !== "done") throw new Error(data.error || "모델 학습 실패");
+    const result = data.result;
+    const scores = result.metrics.map(row => (row.process_mode === "with_process" ? "공정 포함" : "공정 제외") + " " +
+      snapshotNames[row.validation] + " K=" + row.folds + " · MAE " + Number(row.mae_minutes).toFixed(2) +
+      "분 · WAPE " + Number(row.wape_percent).toFixed(2) + "%");
+    trainingState = {state:"done",message:["학습 완료 · " + result.version + " · " + result.rows + "행", ...scores].join(" / ")};
+  } catch (error) {
+    trainingState = {state:"failed",message:error.message};
+  }
+  renderTraining();
 }
 
 // 선택한 후보와 가동시간을 학습 검토 파일로 내보낸다.
@@ -1240,8 +1297,10 @@ async function refreshActiveModel() {
       "일반 K-fold WAPE " + (Number.isFinite(model.kfold_wape_percent) ? model.kfold_wape_percent.toFixed(2) + "%" : "확인 불가"),
       "학습 기준 " + model.target, "학습 데이터 " + model.training_rows + "행"].join(" · ");
     const record = element("tr");
-    record.append(element("td",version.textContent),element("td","일반 K-fold"),
-      element("td",model.training_rows + "행","num"),element("td","—","num"),
+    const folds = Number.isInteger(model.kfold_folds) ? " · K=" + model.kfold_folds : "";
+    const mae = Number.isFinite(model.kfold_mae_minutes) ? model.kfold_mae_minutes.toFixed(2) + "분" : "확인 불가";
+    record.append(element("td",version.textContent),element("td","일반 K-fold" + folds),
+      element("td",model.training_rows + "행","num"),element("td",mae,"num"),
       element("td",Number.isFinite(model.kfold_wape_percent) ? model.kfold_wape_percent.toFixed(2) + "%" : "확인 불가","num"),
       element("td","—"));
     byId("admin-versions").replaceChildren(record);
@@ -1345,6 +1404,13 @@ byId("work-reload-btn").onclick = () => {
 byId("local-work-order").oninput = () => {
   render();
 };
+byId("local-work-order").onchange = () => {
+  const work = byId("local-work-order").value.trim();
+  const unresolved = programs.filter(row => row.file && row.state === "pending" && !row.path.includes("/"));
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(work) && unresolved.length) {
+    pendingInventory = fillWorkFromInventory(unresolved, activeView);
+  }
+};
 byId("prediction-form").onsubmit = event => { event.preventDefault(); startPrediction(false); };
 byId("prediction-retry").onclick = () => startPrediction(true);
 byId("export-xlsx").onclick = downloadWorkbook;
@@ -1366,7 +1432,8 @@ byId("compare-filter").onchange = byId("compare-sort").onchange = renderComparis
 byId("compare-search").oninput = renderComparison;
 byId("compare-export").onclick = downloadComparison;
 byId("training-filter").onchange = renderTraining;
-byId("training-start").onclick = downloadTraining;
+byId("training-start").onclick = startTraining;
+byId("training-download").onclick = downloadTraining;
 byId("admin-nc").value = adminState.ncFolder;
 byId("admin-actual").value = adminState.actualFolder;
 byId("admin-model-note").tabIndex = -1;

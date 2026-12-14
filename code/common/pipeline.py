@@ -122,11 +122,13 @@ def save_cache(path, updates):
         lock.unlink()
 
 
-def prepare_cached_run(work_root, analysis_root, work_orders, cache_path):
+def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, confirmed_targets=None):
     """Join confirmed runtimes to validated program features in training order."""
-    target_paths = {job: get_reviewed_target_path(analysis_root, job) for job in work_orders}
-    targets = {(job, key): minutes for job, path in target_paths.items()
-               for key, minutes in read_reviewed_targets(path, job).items()}
+    target_paths = [get_reviewed_target_path(analysis_root, job) for job in work_orders] if confirmed_targets is None else []
+    targets = confirmed_targets if confirmed_targets is not None else {
+        (job, key): minutes for job, path in zip(work_orders, target_paths, strict=True)
+        for key, minutes in read_reviewed_targets(path, job).items()
+    }
     roots, programs = {}, {}
     for job in work_orders:
         nc_root = get_dataset_paths(job, work_root=work_root).nc_root
@@ -161,7 +163,7 @@ def prepare_cached_run(work_root, analysis_root, work_orders, cache_path):
     if updates:
         save_cache(cache_path, updates)
     return training.prepare_training_inputs(
-        list(rows[0]) if rows else [], rows, analysis_root, list(target_paths.values()), cache_path, feed_minutes=feed,
+        list(rows[0]) if rows else [], rows, analysis_root, target_paths, cache_path, feed_minutes=feed,
     )
 
 

@@ -168,6 +168,7 @@ def write_performance_report(output, models, scores, work_orders, config):
             "analysis_root": config["analysis_root"],
             "feed_time_cache": config["feed_time_cache"],
             **({"reference_run": config["reference_run"]} if "reference_run" in config else {}),
+            **({"additional_targets": config["additional_targets"]} if "additional_targets" in config else {}),
             "missing_feature_policy": config["missing_feature_policy"],
         },
         "validation": {

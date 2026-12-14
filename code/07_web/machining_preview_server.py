@@ -41,37 +41,52 @@ from common.nc_block_rows import to_float
 from common.paths import ANALYSIS_DIR_NAME
 from common.program_ids import index_nc_files, normalize_program_id
 from nc_parse_structured import parse_folder
-from common.pipeline import program_features, save_cache, validate_features
+from common.pipeline import prepare_cached_run, program_features, reference_rows, save_cache, validate_features
 from predict_nc_times import predict_program
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
+from train_model import train_and_save
 from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
 
 FEATURE_CACHE_PATH = WORK_ROOT / ANALYSIS_DIR_NAME / "cache" / "nc_program_features.csv"
 
 
-def infer_work_order(files):
-    """Resolve an upload manifest against the server's NC inventory when one job matches."""
+def resolve_upload(files, work_hint=""):
+    """Find the work order and unambiguous original program paths for an upload."""
     matches = []
     for job in (WORK_ROOT / "data").glob("*"):
         nc_root = job / "nc data"
+        if work_hint and job.name.casefold() != work_hint.casefold():
+            continue
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", job.name) or not nc_root.is_dir():
             continue
         inventory = index_nc_files(nc_root)
-        by_name = {}
+        by_suffix = {}
         for key, source in inventory.items():
             if source is not None:
-                by_name.setdefault(key.rsplit("/", 1)[-1], []).append(source)
+                parts = key.split("/")
+                for offset in range(len(parts)):
+                    suffix = "/".join(parts[offset:])
+                    by_suffix.setdefault(suffix, []).append(source)
+        resolved = []
         for path, size in files:
-            candidates = by_name.get(path, []) if "/" not in path else [inventory.get(path)]
-            if not any(source is not None and source.stat().st_size == size for source in candidates):
+            exact = inventory.get(path)
+            candidates = ([exact] if exact is not None else []) if path in inventory else by_suffix.get(path, [])
+            matching = [source for source in candidates if source.stat().st_size == size]
+            if not matching:
                 break
+            resolved.append(matching[0].relative_to(nc_root).as_posix() if len(matching) == 1 else "")
         else:
-            matches.append(job.name)
+            matches.append((job.name, resolved))
             if len(matches) > 1:
-                return ""
-    return matches[0] if matches else ""
+                break
+    return matches[0] if len(matches) == 1 else ("", [])
+
+
+def infer_work_order(files):
+    """Return the work number when a manifest identifies one job."""
+    return resolve_upload(files)[0]
 
 
 def nc_path(encoded_path):
@@ -148,8 +163,8 @@ def encode_process(fields, feature_names):
     return {name: "1" if label == process else "0" for name, label in columns.items()}
 
 
-def model_kfold_wape(model):
-    """Read the general K-fold WAPE for the loaded model's process mode."""
+def model_kfold_metrics(model):
+    """Read ordinary K-fold metrics for the loaded model's process mode."""
     mode = "with_process" if any(name.startswith("process_folder=") for name in model["features"]) else "without_process"
     try:
         with MODEL_PATH.with_name("metrics.csv").open(encoding="utf-8-sig", newline="") as source:
@@ -158,9 +173,10 @@ def model_kfold_wape(model):
                     and row.get("model") == "linear_residual_extra_trees"
                     and row.get("rows") == str(model["rows"])
                     and row.get("features") == str(len(model["features"]))]
-        return to_float(rows[0].get("wape_percent")) if len(rows) == 1 else None
+        return {f"kfold_{key}": to_float(rows[0].get(key))
+                for key in ("wape_percent", "mae_minutes", "folds")} if len(rows) == 1 else {}
     except (OSError, UnicodeError, csv.Error):
-        return None
+        return {}
 
 
 def predict_upload(stream, length, path):
@@ -194,6 +210,40 @@ def predict_staged_program(source, relative_path, work_order, cache):
         save_cache(FEATURE_CACHE_PATH, {key: features})
         cache[key] = features
     return minutes * 60
+
+
+def train_job(job, targets):
+    """Fit a separate candidate on the saved targets plus selected reviewed rows."""
+    analysis = FEATURE_CACHE_PATH.parent.parent
+    output = MODEL_PATH.parent.parent / f"candidate_{job['id']}"
+    with JOB_LOCK:
+        job.update(state="running", started=time.time(), current="특성 확인 및 모델 학습")
+    try:
+        reference = MODEL_PATH.with_name("cv_predictions.csv")
+        baseline = {key: minutes for key, minutes, _ in reference_rows(reference)}
+        if len(baseline) != load_model()["rows"] or baseline.keys() & targets.keys():
+            raise ValueError("운영 모델의 기존 학습 목록과 추가 데이터가 일치하지 않습니다.")
+        confirmed = {**baseline, **targets}
+        jobs = sorted({work for work, _ in confirmed})
+        inputs = prepare_cached_run(WORK_ROOT, analysis, jobs, FEATURE_CACHE_PATH, confirmed_targets=confirmed)
+        inputs[0]["reference_run"] = str(reference)
+        inputs[0]["additional_targets"] = [{"work_order": work, "program_id": pid, "run_minutes_total": minutes}
+                                           for (work, pid), minutes in targets.items()]
+        train_and_save(output, *inputs)
+        with (output / "metrics.csv").open(encoding="utf-8-sig", newline="") as source:
+            result = {"version": output.name, "rows": len(inputs[1]), "metrics": list(csv.DictReader(source))}
+        with JOB_LOCK:
+            job.update(state="done", result=result, succeeded=1, processed=1)
+    except Exception as exc:
+        print(f"Training failed: {exc!r}", file=sys.stderr, flush=True)
+        with JOB_LOCK:
+            job.update(state="failed", error=str(exc) if isinstance(exc, ValueError) else "학습에 실패했습니다. 서버 로그를 확인하세요.")
+    finally:
+        with JOB_LOCK:
+            job.update(current="", finished=time.time(), updated=time.time())
+            temp, job["temp"] = job["temp"], None
+        if temp:
+            temp.cleanup()
 
 
 def run_job(job, indices):
@@ -287,7 +337,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     "include_process": any(name.startswith("process_folder=") for name in model["features"]),
                     "target": model["target_column"],
                     "training_rows": model["rows"],
-                    "kfold_wape_percent": model_kfold_wape(model),
+                    **model_kfold_metrics(model),
                 }
             except Exception as exc:
                 self.log_error("Model metadata unavailable: %r", exc)
@@ -312,6 +362,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
         route = self.path.partition("?")[0]
         if route == "/api/work-order":
             self.identify_work_order()
+            return
+        if route == "/api/training":
+            self.start_training()
             return
         if route == "/api/jobs":
             self.create_browser_job()
@@ -372,7 +425,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if not 0 < length <= 1024 * 1024:
                 raise ValueError("작업 목록 크기가 올바르지 않습니다.")
             self.connection.settimeout(30)
-            files = json.loads(self.rfile.read(length))
+            data = json.loads(self.rfile.read(length))
+            files = data["files"] if isinstance(data, dict) else data
+            hint = data.get("work_order", "") if isinstance(data, dict) else ""
             if not isinstance(files, list) or not 0 < len(files) <= 2000:
                 raise ValueError("파일 목록을 확인하세요.")
             manifest = []
@@ -381,14 +436,51 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 if type(size) is not int or size <= 0:
                     raise ValueError("파일 크기를 확인하세요.")
                 manifest.append((normalize_program_id(nc_path(quote(path)).as_posix()), size))
-            work = infer_work_order(manifest)
+            work, paths = resolve_upload(manifest, hint)
         except (ValueError, TypeError, KeyError) as exc:
             self.send_json(400, {"error": str(exc)})
             return
         except OSError:
             self.send_json(503, {"error": "서버의 작업번호를 조회하지 못했습니다."})
             return
-        self.send_json(200, {"work_order": work})
+        self.send_json(200, {"work_order": work, "paths": paths})
+
+    def start_training(self):
+        """Queue training from server-confirmed targets chosen in the comparison session."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 1024 * 1024:
+                raise ValueError("학습 요청 크기가 올바르지 않습니다.")
+            self.connection.settimeout(30)
+            data = json.loads(self.rfile.read(length))
+            ids = data["program_ids"]
+            if not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids):
+                raise ValueError("학습 후보를 선택하세요.")
+            with JOB_LOCK:
+                actual = JOBS.get(data["actual_job_id"])
+                if not actual or actual["kind"] != "actual" or actual["state"] != "done":
+                    raise ValueError("완료된 실측 전처리 결과를 먼저 불러오세요.")
+                work = actual["work_order"]
+                result = actual["result"]
+                existing = result.get("existing_training_ids")
+                if existing is None:
+                    raise ValueError("운영 모델의 학습 목록을 확인할 수 없습니다.")
+                confirmed = {normalize_program_id(row["program_id"]): float(row["run_minutes_total"])
+                             for row in result["targets"]}
+                keys = {normalize_program_id(item) for item in ids}
+                if not keys.issubset(confirmed) or keys.intersection(existing):
+                    raise ValueError("신규 확정 실측 프로그램만 선택하세요.")
+                job = create_job(work, "training", [])
+                if job is None:
+                    self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다."})
+                    return
+                job.update(state="queued", count=1)
+                WORKER.submit(train_job, job, {(work, key): confirmed[key] for key in keys})
+                self.send_json(202, snapshot(job))
+        except (ValueError, TypeError, KeyError) as exc:
+            self.send_json(400, {"error": str(exc)})
+        except TimeoutError:
+            self.send_json(408, {"error": "학습 요청 시간이 초과됐습니다."})
 
     def create_browser_job(self, append_to=None):
         """Validate a small manifest before reserving a queued job."""

@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import csv
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 import json
 import math
 from pathlib import Path
@@ -58,6 +58,18 @@ STATISTICS_FIELDS = (
     "planned_segments", "zero_boundary_segments", "zero_boundary_pct",
     "selection",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ConstraintScales:
+    """민감도 실험에 사용할 기본 제약 대비 배율을 보관한다."""
+
+    corner_speed_scale: float = 1.0
+    acceleration_scale: float = 1.0
+    jerk_scale: float = 1.0
+
+
+BASELINE_SCALES = ConstraintScales()
 
 
 @dataclass(slots=True)
@@ -167,7 +179,7 @@ def axis_limit(direction, limits):
     return min(limit / abs(component) for component, limit in zip(direction, limits) if component)
 
 
-def read_segments(path, events, fallback_tolerance, keep_blocks):
+def read_segments(path, events, fallback_tolerance, keep_blocks, *, scales=BASELINE_SCALES):
     """파싱된 직선 블록을 읽고 같은 이송의 연속 직선을 합친다."""
     segments = []
     skipped = Counter()
@@ -224,6 +236,8 @@ def read_segments(path, events, fallback_tolerance, keep_blocks):
             if not rapid:
                 limit = min(limit, feed_value / 60)
             a, j = min(PATH_A, axis_limit(direction, AXIS_A)), min(PATH_J, axis_limit(direction, AXIS_J))
+            a *= scales.acceleration_scale
+            j *= scales.jerk_scale
             prior = segments[-1] if segments else None
             compatible = (
                 prior is not None and not stop_before and prior.frame == frame and prior.rapid == rapid
@@ -271,7 +285,7 @@ def largest_feasible(low, high, limit, cost, *, speed_tolerance=0.0):
     return low
 
 
-def corner_cap(left, right):
+def corner_cap(left, right, scale=1.0):
     """인접 직선을 공차 안에서 원호로 잇는 가정으로 통과 속도를 추정한다."""
     speed = min(left.limit, right.limit)
     if right.stop_before:
@@ -289,8 +303,9 @@ def corner_cap(left, right):
         tolerance * cos_half * (1 + cos_half) / sin_half**2,
         0.5 * min(left.length, right.length) * cos_half / sin_half,
     )
-    return min(speed, math.sqrt(min(left.a, right.a) * radius),
-               (min(left.j, right.j) * radius**2) ** (1 / 3))
+    physical_cap = min(math.sqrt(min(left.a, right.a) * radius),
+                       (min(left.j, right.j) * radius**2) ** (1 / 3))
+    return min(speed, scale * physical_cap)
 
 
 def reachable(speed, cap, move):
@@ -304,9 +319,9 @@ def reachable(speed, cap, move):
     )
 
 
-def boundary_speeds(segments):
+def boundary_speeds(segments, *, corner_speed_scale=1.0):
     """후방 감속 제약과 전방 가속 제약을 적용한다."""
-    speeds = [0.0, *(corner_cap(a, b) for a, b in zip(segments, segments[1:])), 0.0]
+    speeds = [0.0, *(corner_cap(a, b, corner_speed_scale) for a, b in zip(segments, segments[1:])), 0.0]
     for i in range(len(segments) - 1, -1, -1):
         speeds[i] = reachable(speeds[i + 1], speeds[i], segments[i])
     for i, segment in enumerate(segments):
@@ -403,9 +418,9 @@ def write_detail(writer, segment, model, v0, v1, program_elapsed):
         x, t, v = end_x, end_t, end_v
 
 
-def estimate(segments, output):
+def estimate(segments, output, *, corner_speed_scale=1.0):
     """계획된 속도로 일반 이송·급속 이송 시간을 합산한다."""
-    speeds = boundary_speeds(segments)
+    speeds = boundary_speeds(segments, corner_speed_scale=corner_speed_scale)
     totals = {"feed": 0.0, "rapid": 0.0}
     elapsed = 0.0
     zero_boundary_segments = 0
@@ -474,7 +489,8 @@ def find_programs(parsed_root):
     return programs
 
 
-def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_out=None, *, dwell_observations=()):
+def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_out=None, *,
+                     dwell_observations=(), scales=BASELINE_SCALES):
     """한 NC 프로그램의 Bell 계산 결과와 제외 내역을 반환한다."""
     if events_path is None:
         if not blocks_path.name.endswith(BLOCK_SUFFIX):
@@ -488,15 +504,15 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
     if unconfirmed := sum(hits == 0 for hits in dwell_hits):
         excluded_events["unconfirmed_dwell_definitions"] = unconfirmed
     program, segments, valid_count, skipped = read_segments(
-        blocks_path, events, fallback_tolerance, keep_blocks=blocks_out is not None,
+        blocks_path, events, fallback_tolerance, keep_blocks=blocks_out is not None, scales=scales,
     )
     if blocks_path.name.endswith(BLOCK_SUFFIX) and program.casefold() != blocks_path.name.removesuffix(BLOCK_SUFFIX).casefold():
         raise ValueError(f"파싱 파일명과 내부 프로그램명이 일치하지 않습니다: {blocks_path}")
     if blocks_out:
         with blocks_out.open("x", encoding="utf-8-sig", newline="") as file:
-            totals, elapsed, zero_boundary_segments = estimate(segments, file)
+            totals, elapsed, zero_boundary_segments = estimate(segments, file, corner_speed_scale=scales.corner_speed_scale)
     else:
-        totals, elapsed, zero_boundary_segments = estimate(segments, None)
+        totals, elapsed, zero_boundary_segments = estimate(segments, None, corner_speed_scale=scales.corner_speed_scale)
     return {
         "program_file": program,
         "estimated_xyz_seconds": elapsed,
@@ -518,7 +534,8 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
     }
 
 
-def program_comparison(work_order, key, program, target, tolerance, blocks_out=None, *, dwell_observations=()):
+def program_comparison(work_order, key, program, target, tolerance, blocks_out=None, *,
+                       dwell_observations=(), scales=BASELINE_SCALES):
     """프로그램 한 건의 예측·실측 시간과 매칭 상태를 만든다."""
     raw_id = (program or target)[0]
     process, file_name = raw_id.rsplit("/", 1) if "/" in raw_id else ("", raw_id)
@@ -538,7 +555,7 @@ def program_comparison(work_order, key, program, target, tolerance, blocks_out=N
         if blocks_out is not None:
             blocks_out.parent.mkdir(parents=True, exist_ok=True)
         estimate_row = estimate_program(program[1], tolerance, blocks_out=blocks_out,
-                                        dwell_observations=dwell_observations)
+                                        dwell_observations=dwell_observations, scales=scales)
     except (OSError, ValueError, csv.Error) as error:
         if blocks_out is not None:
             blocks_out.unlink(missing_ok=True)
@@ -651,7 +668,7 @@ def program_weight(program):
 
 
 def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids, *,
-                   write_block_details=False, process_folder=None):
+                   write_block_details=False, process_folder=None, scales=BASELINE_SCALES):
     """작업번호의 프로그램 비교표와 작업번호·공정 통계를 생성한다."""
     started = perf_counter()
     programs = find_programs(analysis_root / work_order / "nc data")
@@ -691,7 +708,7 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
             program = programs.get(key)
             blocks_out = stage / "block_details" / f"{program[0]}_bell_blocks.csv" if write_block_details and program else None
             row = program_comparison(work_order, key, program, targets.get(key), tolerance, blocks_out,
-                                     dwell_observations=dwell_observations.get(key, ()))
+                                     dwell_observations=dwell_observations.get(key, ()), scales=scales)
             rows.append(row)
             weight = weights[key]
             remaining_weight -= weight
@@ -710,6 +727,8 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
                      for process, group in sorted(groups.items()))
         write_rows(stage / "program_comparison.csv", rows, COMPARISON_FIELDS)
         write_rows(stage / "bell_statistics.csv", stats, STATISTICS_FIELDS)
+        settings = {**asdict(scales), "corner_tolerance_fallback_mm": tolerance}
+        (stage / "bell_settings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         destination = publish_estimate(stage, parent)
     elapsed = format_duration(perf_counter() - started)
     print(f"[{work_order}] compared={stats[0]['compared_count']}/{len(rows)} | "
@@ -734,7 +753,14 @@ def main():
                         help="작업번호 실행 시 block_details에 프로그램별 상세 블록 CSV 저장")
     parser.add_argument("--corner-tolerance-mm", type=float, default=0.0,
                         help="프로그램 공차가 없거나 리셋된 구간의 기본 공차(mm)")
+    sensitivity = parser.add_mutually_exclusive_group()
+    sensitivity.add_argument("--corner-speed-scale", type=float, default=1.0, help="코너 통과 속도 배율")
+    sensitivity.add_argument("--acceleration-scale", type=float, default=1.0, help="가속도 한계 배율")
+    sensitivity.add_argument("--jerk-scale", type=float, default=1.0, help="저크 한계 배율")
     args = parser.parse_args()
+    scales = ConstraintScales(args.corner_speed_scale, args.acceleration_scale, args.jerk_scale)
+    if any(not math.isfinite(scale) or scale <= 0 for scale in asdict(scales).values()):
+        parser.error("제약 배율은 양수인 유한한 수여야 합니다.")
     tolerance = args.corner_tolerance_mm
     if not math.isfinite(tolerance) or tolerance < 0:
         parser.error("--corner-tolerance-mm은 0 이상의 유한한 수여야 합니다.")
@@ -749,16 +775,18 @@ def main():
                 parser.error(f"유효하지 않은 작업번호: {work_order}")
             run_work_order(args.analysis_root, output_root, work_order, tolerance,
                            {normalize_id(value) for value in args.program_id or ()},
-                           write_block_details=args.write_block_details, process_folder=args.process_folder)
+                           write_block_details=args.write_block_details, process_folder=args.process_folder,
+                           scales=scales)
         return
     if args.program_id or args.process_folder is not None or args.write_block_details:
         parser.error("--program-id, --process-folder, --write-block-details는 --work-order와 함께 사용합니다.")
-    result = estimate_program(args.blocks, tolerance, args.events, args.blocks_out)
+    result = estimate_program(args.blocks, tolerance, args.events, args.blocks_out, scales=scales)
     result.update(
         scope="explicit_linear_xyz_motion", feed_override_percent=100,
         estimated_xyz_minutes=result["estimated_xyz_seconds"] / 60,
         corner_tolerance_fallback_mm=tolerance,
         blocks_out=str(args.blocks_out) if args.blocks_out else None,
+        **asdict(scales),
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
