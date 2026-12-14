@@ -425,6 +425,25 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Serve the preview page or report the model used for prediction."""
         route = self.path.partition("?")[0]
+        download = re.fullmatch(
+            r"/api/model-files/(active|(?:registered|candidates)/[A-Za-z0-9][A-Za-z0-9_-]{0,79})/"
+            r"(model2_performance_metrics\.json|metrics\.csv)", route,
+        )
+        if download:
+            model, name = download.groups()
+            folder = MODEL_PATH.parent if model == "active" else MODEL_REGISTRY_ROOT / model
+            path = folder / name
+            root = MODEL_PATH.parent if model == "active" else MODEL_REGISTRY_ROOT
+            try:
+                if not path.resolve().is_relative_to(root.resolve()):
+                    raise FileNotFoundError(name)
+                body = path.read_bytes()
+            except OSError:
+                self.send_error(404, "Model result file not found")
+                return
+            content_type = "application/json" if name.endswith(".json") else "text/csv"
+            self.send_body(200, content_type, body, attachment=f"{folder.name}_{name}")
+            return
         if route == "/api/training-models":
             models = []
             for kind in ("registered", "candidates"):
@@ -785,10 +804,13 @@ class PreviewHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_body(status, "application/json; charset=utf-8", body)
 
-    def send_body(self, status, content_type, body):
+    def send_body(self, status, content_type, body, *, attachment=None):
         """Send a response with its content type and byte length."""
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        if attachment:
+            filename = re.sub(r"[^A-Za-z0-9_.-]", "_", attachment)
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

@@ -25,7 +25,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
   .demo-program-list .scroll{max-height:290px}.demo-program-list thead th{position:sticky;top:0}
   .work-context{margin:24px 9px 0;min-width:0}.work-context label{display:block;margin-bottom:4px;color:#dfeaf2;font-size:.88rem;font-weight:700}.work-context select{width:100%}
   .work-context p{color:#dfeaf2;font-size:.88rem;overflow-wrap:anywhere}
-  #work-list button{display:block;width:100%;text-align:left;margin:4px 0;overflow-wrap:anywhere}#work-list button small{display:block;margin-top:3px;font-weight:400}#work-list button[aria-pressed="true"]{background:var(--soft);color:#075a53}#new-work-btn{margin-top:10px}
+  #new-work-btn{margin-top:10px}
   .prediction-run{margin-top:16px;padding-top:15px;border-top:1px solid var(--line)}
   .prediction-run .controls{align-items:center;margin-top:9px}
   .prediction-run progress{display:block;width:100%;height:12px;margin:10px 0;accent-color:var(--teal)}
@@ -41,10 +41,8 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
 <div class="shell">
   <aside>
     <div class="brand"><span class="mark" aria-hidden="true">NC</span> 가공 운영</div>
-    <div class="work-context"><label for="work-order" id="work-order-label">작업번호</label>
+    <div class="work-context"><label for="work-order">작업 목록</label>
       <select id="work-order"><option value="DEMO-070">DEMO-070 (시연)</option><option value="26M2270D_F03">26M2270D_F03</option></select>
-      <p id="local-work-context" hidden></p>
-      <p class="nav-label" id="work-list-label">작업 목록</p><div id="work-list" class="screen-nav" role="group" aria-labelledby="work-list-label"></div>
       <button type="button" id="new-work-btn">새 작업</button>
     </div>
     <p class="nav-label">예측 도구</p>
@@ -489,28 +487,45 @@ async function jobRequest(path, options) {
   return data;
 }
 
-// Refresh the shared sidebar and the recent work-number suggestions.
-function renderJobList() {
-  const labels = {uploading:"전송 미완료",queued:"대기열",running:"처리 중",done:"완료",failed:"실패"};
+// Find the latest prediction or actual result for each work number.
+function recentWorkJobs() {
   const groups = new Map();
   for (const [id,job] of Object.entries(jobs).reverse()) {
     const work = job.work.toUpperCase();
     if (!groups.has(work)) groups.set(work,{});
-    groups.get(work)[job.kind] ??= [id,job];
+    groups.get(work)[job.kind] ??= id;
   }
-  byId("work-list").replaceChildren(...[...groups].map(([work,runs]) => {
-    const [id] = runs.prediction || runs.actual;
-    const button = element("button",work);
-    const status = [["예측",runs.prediction],["실측",runs.actual]].filter(([,run]) => run)
-      .map(([label,[,job]]) => label + " " + (labels[job.state] || "조회 중") +
-        (job.state === "done" && job.failedCount ? " (" + job.failedCount + "개 실패)" : ""));
-    button.append(element("small",status.join(" · ")));
-    button.type = "button";
-    button.disabled = submitting;
-    button.setAttribute("aria-pressed",String(jobs[activeJob]?.work.toUpperCase() === work));
-    button.onclick = () => openJob(id);
-    return button;
-  }));
+  return groups;
+}
+
+// Keep one option per work number while retaining the built-in examples.
+function renderJobList() {
+  const select = byId("work-order");
+  const selected = jobs[activeJob]?.work.toUpperCase() ||
+    (programs.some(row => row.uploaded) || source === "새 작업" ? "" : select.value);
+  const options = new Map([["","작업 선택"],["DEMO-070","DEMO-070 (시연)"],[comparisonSnapshot.work,comparisonSnapshot.work]]);
+  for (const work of recentWorkJobs().keys()) options.set(work,work);
+  const placeholder = new Option(options.get(""),"");
+  placeholder.disabled = true;
+  options.delete("");
+  select.replaceChildren(placeholder,...[...options].map(([work,label]) => new Option(label,work)));
+  select.value = selected;
+  if (selected && !select.value) select.value = "";
+  select.disabled = submitting;
+}
+
+// Open the selected work's latest records or its built-in example.
+async function openSelectedWork() {
+  const work = byId("work-order").value;
+  if (submitting || !work) return;
+  const runs = recentWorkJobs().get(work);
+  if (runs?.prediction || runs?.actual) {
+    await openJob(runs.prediction || runs.actual);
+    return;
+  }
+  loadSelectedWork();
+  rememberJobs();
+  renderJobList();
 }
 
 // Refresh the selected job's rows and the independent actual-time result.
@@ -591,6 +606,7 @@ async function openJob(id) {
   if (submitting || !jobs[id]) return;
   const view = ++activeView;
   activeJob = id;
+  renderJobList();
   predictionJobId = "";
   actualCompanionId = "";
   actualResult = null;
@@ -629,6 +645,7 @@ async function openJob(id) {
 async function submitJob(work, kind, name, inputs, appendTo = "") {
   if (submitting) return;
   submitting = true;
+  renderJobList();
   let appendAccepted = Boolean(appendTo && !inputs.length);
   let sendingPath = "";
   render();
@@ -641,6 +658,7 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
     const id = appendTo || staged.id;
     jobs[id] = {work,kind,name,state:"uploading"};
     activeJob = id;
+    renderJobList();
     if (kind === "actual") actualCompanionId = "";
     if (kind === "prediction" && !appendTo) predictionJobId = "";
     rememberJobs();
@@ -757,10 +775,7 @@ function render(message) {
   const running = Boolean(predictionRun?.running);
   const workInput = byId("local-work-order");
   byId("prediction-run").hidden = !hasUploads;
-  byId("work-order").hidden = hasUploads;
-  byId("work-order-label").hidden = hasUploads;
-  byId("local-work-context").hidden = !hasUploads;
-  byId("local-work-context").textContent = "작업번호 · " + (localWorkOrder || "확인 대기");
+  if (hasUploads && !activeJob) byId("work-order").value = "";
   for (const id of ["folder-btn","file-btn","work-reload-btn","new-work-btn"]) byId(id).disabled = submitting;
   byId("file-btn").disabled = submitting || running;
   workInput.disabled = submitting || Boolean(predictionJobId);
@@ -1233,18 +1248,47 @@ function renderTraining() {
     "실측 비교에서 확정된 프로그램을 검토하세요.");
   const performance = byId("training-performance");
   performance.replaceChildren();
-  if (trainingState?.comparison?.length) {
-    performance.append(element("p","기준 모델과 새 모델의 검증 데이터가 다릅니다. 실제 개선 여부는 두 모델을 같은 미학습 데이터에서 평가해야 합니다.","support"));
-    for (const {before,after} of trainingState.comparison) {
-      const mae = Number(after.mae_minutes) - Number(before.mae_minutes);
-      const wape = Number(after.wape_percent) - Number(before.wape_percent);
-      const signed = value => (value > 0 ? "+" : "") + value.toFixed(2);
-      performance.append(element("p",(after.process_mode === "with_process" ? "공정 포함" : "공정 제외") +
-        " · " + snapshotNames[after.validation] + " · " + before.rows + " → " + after.rows + "행" +
-        " · MAE " + Number(before.mae_minutes).toFixed(2) + " → " + Number(after.mae_minutes).toFixed(2) + "분 (" + signed(mae) + ")" +
-        " · WAPE " + Number(before.wape_percent).toFixed(2) + " → " + Number(after.wape_percent).toFixed(2) + "% (" + signed(wape) + "%p)","support"));
-    }
+  if (trainingState?.result) showTrainingResult(performance, trainingState.result);
+}
+
+// Display the saved model and metric comparisons in their own sections.
+function showTrainingResult(section, result) {
+  section.className = "training-result";
+  const details = element("dl");
+  details.append(element("dt","모델 버전"),element("dd",result.version),
+    element("dt","학습 데이터"),element("dd",result.rows + "행"),element("dt","서버 저장 경로"));
+  const path = element("dd");
+  path.style.overflowWrap = "anywhere";
+  path.append(element("code",result.output));
+  details.append(path);
+  const actions = element("div",undefined,"controls");
+  actions.append(...modelDownloads("candidates/" + result.version));
+  const table = element("table"), head = element("thead"), heading = element("tr"), body = element("tbody");
+  for (const name of ["공정 변수","교차검증","K","MAE (분)","WAPE (%)","MAE 변화 (분)","WAPE 변화 (%p)"]) {
+    const cell = element("th",name);
+    cell.scope = "col";
+    heading.append(cell);
   }
+  head.append(heading);
+  table.append(head,body);
+  const comparison = new Map((result.comparison || []).map(({before,after}) => [after.process_mode + "/" + after.validation,before]));
+  const delta = (current, previous) => {
+    if (previous == null) return "—";
+    const value = Number(current) - Number(previous);
+    return (value > 0 ? "+" : "") + value.toFixed(2);
+  };
+  for (const row of result.metrics) {
+    const before = comparison.get(row.process_mode + "/" + row.validation);
+    const tr = element("tr");
+    for (const value of [row.process_mode === "with_process" ? "포함" : "제외", snapshotNames[row.validation], row.folds,
+      Number(row.mae_minutes).toFixed(2), Number(row.wape_percent).toFixed(2),
+      delta(row.mae_minutes,before?.mae_minutes), delta(row.wape_percent,before?.wape_percent)]) tr.append(element("td",value));
+    body.append(tr);
+  }
+  const scroll = element("div",undefined,"scroll");
+  scroll.append(table);
+  section.append(details,actions,element("h3","검증 결과"),scroll);
+  if (comparison.size) section.append(element("p","변화는 기준 모델 대비입니다. 실제 성능 개선은 같은 미학습 데이터로 확인합니다.","support"));
 }
 
 // Start training, then poll the server for progress and validation metrics.
@@ -1267,11 +1311,7 @@ async function startTraining() {
     }
     if (data.state !== "done") throw new Error(data.error || "모델 학습 실패");
     const result = data.result;
-    const scores = result.metrics.map(row => (row.process_mode === "with_process" ? "공정 포함" : "공정 제외") + " " +
-      snapshotNames[row.validation] + " K=" + row.folds + " · MAE " + Number(row.mae_minutes).toFixed(2) +
-      "분 · WAPE " + Number(row.wape_percent).toFixed(2) + "%");
-    trainingState = {state:"done",comparison:result.comparison,message:["학습 완료 · " + result.version + " · " + result.rows + "행",
-      "저장 위치 " + result.output, ...scores].join(" / ")};
+    trainingState = {state:"done",message:"학습 완료",result};
     await refreshTrainingModels();
   } catch (error) {
     trainingState = {state:"failed",message:error.message};
@@ -1348,20 +1388,38 @@ async function refreshActiveModel() {
 // 관리 화면에 서버 검증 정보를 표시할 영역을 준비한다.
 const trainingModels = new Map();
 
+// Link directly to the server artifacts for the given model.
+function modelDownloads(model) {
+  const path = "/api/model-files/" + model.split("/").map(encodeURIComponent).join("/") + "/";
+  return [["모델 결과 JSON","model2_performance_metrics.json"],["검증 지표 CSV","metrics.csv"]].map(([label,name]) => {
+    const link = element("a",label);
+    link.href = path + name;
+    return link;
+  });
+}
+
+// Use the same baseline controls for the operating, registered and trained models.
+function modelActions(key) {
+  const action = element("div",undefined,"controls");
+  const selected = byId("training-baseline").value === key;
+  const button = element("button",selected ? "선택됨" : "학습 기준으로 선택");
+  button.type = "button";
+  button.setAttribute("aria-pressed",String(selected));
+  button.onclick = () => {
+    byId("training-baseline").value = key;
+    reviewSelections.clear();
+    renderModelVersions();
+  };
+  action.append(button,...modelDownloads(key || "active"));
+  return action;
+}
+
 // Keep the operating model and selectable training models in one version table.
 function renderModelVersions(active = byId("admin-versions").querySelector("[data-active-model]")) {
+  if (active) active.lastElementChild.replaceChildren(modelActions(""));
   const rows = [...trainingModels].map(([key,item]) => {
     const row = element("tr"), action = element("td");
-    const selected = byId("training-baseline").value === key;
-    const button = element("button",selected ? "선택됨" : "학습 기준으로 선택");
-    button.type = "button";
-    button.setAttribute("aria-pressed",String(selected));
-    button.onclick = () => {
-      byId("training-baseline").value = key;
-      reviewSelections.clear();
-      renderModelVersions();
-    };
-    action.append(button);
+    action.append(modelActions(key));
     row.append(element("td",item.id + (item.kind === "candidates" ? " · 학습 결과" : " · 등록")),
       element("td","일반 K-fold · K=" + item.folds),
       element("td",item.rows + "행 / " + Object.keys(item.programs).length + "개 작업번호","num"),
@@ -1511,9 +1569,10 @@ for (const [id, replace] of [["folder-input",true],["file-input",false]]) {
   };
 }
 for (const id of ["process","state","order"]) byId(id).onchange = () => render();
-byId("work-order").onchange = () => { loadSelectedWork(); rememberJobs(); renderJobList(); };
+byId("work-order").onchange = openSelectedWork;
 byId("work-reload-btn").onclick = () => {
   if (!programs.some(row => row.uploaded) || window.confirm("현재 화면을 닫고 저장된 예시 작업을 다시 여시겠습니까?")) {
+    byId("work-order").value = comparisonSnapshot.work;
     loadSelectedWork();
     rememberJobs();
     renderJobList();
