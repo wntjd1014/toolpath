@@ -213,6 +213,12 @@ def load_pipeline_inputs(datasets, analysis_root):
     analysis_root = Path(analysis_root).resolve()
     datasets = require_training_datasets(datasets)
     fields, rows = load_training_datasets(datasets, PIPELINE_TARGET)
+    cache_path = reviewed_model2_root(analysis_root) / "feed_time_features.csv"
+    return prepare_training_inputs(fields, rows, analysis_root, datasets, cache_path)
+
+
+def prepare_training_inputs(fields, rows, analysis_root, datasets, cache_path, *, feed_minutes=None):
+    """Validate program rows and build the shared matrices and validation folds."""
     source_features, source_matrix, targets, metadata = build_feature_matrix(rows, fields, PIPELINE_TARGET, True)
     actual = np.asarray(targets, dtype=float)
     if len(actual) != len(rows) or len(actual) < 2 or not np.all(np.isfinite(actual) & (actual > 0)):
@@ -228,10 +234,14 @@ def load_pipeline_inputs(datasets, analysis_root):
     size = np.asarray([[row[columns[name]] for name in size_features] for row in source_matrix], dtype=float)
     if not np.all(np.isfinite(size) & (size >= 0)):
         raise ValueError("Model 2 requires finite, nonnegative block counts, move distances and rapid distances")
-    cache_path = reviewed_model2_root(analysis_root) / "feed_time_features.csv"
-    feed = load_pipeline_feed_times(
-        analysis_root, cache_path, keys, size[:, 0], [row[columns["feed_distance"]] for row in source_matrix],
-    )
+    if feed_minutes is None:
+        feed = load_pipeline_feed_times(
+            analysis_root, cache_path, keys, size[:, 0], [row[columns["feed_distance"]] for row in source_matrix],
+        )
+    else:
+        feed = np.asarray(feed_minutes, dtype=float)
+        if feed.shape != actual.shape or not np.all(np.isfinite(feed) & (feed >= 0)):
+            raise ValueError("Expected one finite, nonnegative feed time per training row")
     process_features = [name for name in source_features if name.startswith("process_folder=")]
     matrices = {}
     for mode, extra in (("without_process", []), ("with_process", process_features)):
@@ -250,7 +260,8 @@ def load_pipeline_inputs(datasets, analysis_root):
         print("GroupKFold 생략: 작업번호가 2개 이상 필요합니다.", flush=True)
     config = {
         "datasets": [str(path) for path in datasets], "analysis_root": str(analysis_root),
-        "feed_time_cache": str(cache_path), "target_column": PIPELINE_TARGET, "rows": len(actual),
+        "feed_time_cache": str(cache_path) if cache_path is not None else None,
+        "target_column": PIPELINE_TARGET, "rows": len(actual),
         "cv_mode": "kfold", "folds": len(splits["kfold"]), "seed": PIPELINE_SEED,
         "validation_folds": {mode: len(folds) for mode, folds in splits.items()},
         "n_estimators": 300, "min_samples_leaf": 2, "missing_feature_policy": "median",

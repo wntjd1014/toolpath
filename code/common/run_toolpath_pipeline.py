@@ -270,28 +270,6 @@ def build_stages(
             required=True,
         ),
         Stage(
-            "NC와 Telemetry 매칭",
-            code_root / "03_build" / "build_nc_telemetry_match.py",
-            [
-                sys.executable,
-                str(code_root / "03_build" / "build_nc_telemetry_match.py"),
-                "--nc-root",
-                str(parsed_root),
-                "--source-nc-root",
-                str(nc_root),
-                "--telemetry",
-                str(runtime_csv / "machining_telemetry.csv"),
-                "--output-root",
-                str(paths.telemetry_match_root),
-                "--cycle-details",
-                str(cycle_details),
-                "--nc-row-source",
-                "raw",
-            ],
-            [nc_root, parsed_root, runtime_csv / "machining_telemetry.csv", cycle_details],
-            [paths.telemetry_match_root / "_관리" / "telemetry_match_statistics.csv"],
-        ),
-        Stage(
             "NC 프로그램 Feature 생성",
             code_root / "03_build" / "build_program_features.py",
             [
