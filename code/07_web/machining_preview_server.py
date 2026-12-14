@@ -7,6 +7,7 @@ import math
 import os
 import pickle
 import re
+import shutil
 import sys
 import time
 from functools import lru_cache
@@ -50,6 +51,66 @@ from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
 
 FEATURE_CACHE_PATH = WORK_ROOT / ANALYSIS_DIR_NAME / "cache" / "nc_program_features.csv"
+MODEL_REGISTRY_ROOT = Path(os.environ.get("TOOLPATH_WEB_MODEL_ROOT") or
+                           WORK_ROOT / ANALYSIS_DIR_NAME / "web_models").expanduser().resolve()
+MODEL_FILES = {MODEL_PATH.name, MODEL_PATH.name.replace("_with_process", "_without_process"),
+               "metrics.csv", "cv_predictions.csv", "model2_performance_metrics.json"}
+
+
+def registered_model(folder):
+    """Read and validate a submitted run's metadata and training inventory."""
+    report = json.loads((folder / "model2_performance_metrics.json").read_text(encoding="utf-8-sig"))
+    if not isinstance(report.get("metadata"), dict) or not isinstance(report.get("metrics"), dict):
+        raise ValueError("모델 성능 JSON 형식이 올바르지 않습니다.")
+    if "training" not in report or (folder / "config.json").is_file():
+        config = json.loads((folder / "config.json").read_text(encoding="utf-8-sig"))
+        if not isinstance(config, dict) or "features" not in config:
+            raise ValueError("config.json에 학습 특성 정보가 없습니다.")
+    if report["metadata"].get("target_column") != "run_minutes_total":
+        raise ValueError("분 단위 가공시간을 예측하는 모델만 등록할 수 있습니다.")
+    if not (folder / MODEL_PATH.name).is_file():
+        raise ValueError("공정 포함 모델 파일이 없습니다.")
+    with (folder / "metrics.csv").open(encoding="utf-8-sig", newline="") as source:
+        metrics = [row for row in csv.DictReader(source)
+                   if (row["process_mode"], row["validation"]) == ("with_process", "kfold")]
+    if len(metrics) != 1:
+        raise ValueError("공정 포함 모델의 일반 K-fold 지표가 하나 필요합니다.")
+    with (folder / "cv_predictions.csv").open(encoding="utf-8-sig", newline="") as source:
+        baseline = {}
+        for row in csv.DictReader(source):
+            if (row["process_mode"], row["validation"]) != ("with_process", "kfold"):
+                continue
+            key = row["work_order"].strip().upper(), normalize_program_id(row["program_id"])
+            minutes = to_float(row["actual_minutes"])
+            if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,79}", key[0]) or not key[1] or key in baseline or minutes is None or minutes <= 0:
+                raise ValueError("기준 모델의 학습 목록에 중복 또는 유효하지 않은 실측값이 있습니다.")
+            baseline[key] = minutes
+    score = metrics[0]
+    if not baseline or len(baseline) != int(score["rows"]):
+        raise ValueError("검증 지표와 학습 목록의 행 수가 일치하지 않습니다.")
+    programs = {}
+    for work, program in baseline:
+        programs.setdefault(work, []).append(program)
+    return {"id":folder.name, "rows":len(baseline), "programs":programs,
+            "folds":int(score["folds"]), "mae":to_float(score["mae_minutes"]),
+            "wape":to_float(score["wape_percent"])}, baseline
+
+
+def register_uploaded_model(job, source):
+    """Publish one complete model folder without loading its pickle files."""
+    root = MODEL_REGISTRY_ROOT / "registered"
+    root.mkdir(parents=True, exist_ok=True)
+    destination = root / job["work_order"]
+    if destination.exists():
+        raise ValueError("같은 이름의 모델이 이미 등록돼 있습니다.")
+    with TemporaryDirectory(prefix=".upload-", dir=root) as temporary:
+        folder = Path(temporary) / destination.name
+        folder.mkdir()
+        for row in job["files"]:
+            shutil.copyfile(source / row["path"], folder / row["path"])
+        info, _ = registered_model(folder)
+        folder.rename(destination)
+    return info
 
 
 def resolve_upload(files, work_hint=""):
@@ -212,17 +273,13 @@ def predict_staged_program(source, relative_path, work_order, cache):
     return minutes * 60
 
 
-def train_job(job, targets):
+def train_job(job, targets, baseline, reference):
     """Fit a separate candidate on the saved targets plus selected reviewed rows."""
     analysis = FEATURE_CACHE_PATH.parent.parent
-    output = MODEL_PATH.parent.parent / f"candidate_{job['id']}"
+    output = MODEL_REGISTRY_ROOT / "candidates" / f"candidate_{job['id']}"
     with JOB_LOCK:
         job.update(state="running", started=time.time(), current="특성 확인 및 모델 학습")
     try:
-        reference = MODEL_PATH.with_name("cv_predictions.csv")
-        baseline = {key: minutes for key, minutes, _ in reference_rows(reference)}
-        if len(baseline) != load_model()["rows"] or baseline.keys() & targets.keys():
-            raise ValueError("운영 모델의 기존 학습 목록과 추가 데이터가 일치하지 않습니다.")
         confirmed = {**baseline, **targets}
         jobs = sorted({work for work, _ in confirmed})
         inputs = prepare_cached_run(WORK_ROOT, analysis, jobs, FEATURE_CACHE_PATH, confirmed_targets=confirmed)
@@ -231,7 +288,7 @@ def train_job(job, targets):
                                            for (work, pid), minutes in targets.items()]
         train_and_save(output, *inputs)
         with (output / "metrics.csv").open(encoding="utf-8-sig", newline="") as source:
-            result = {"version": output.name, "rows": len(inputs[1]), "metrics": list(csv.DictReader(source))}
+            result = {"version": output.name, "output": str(output), "rows": len(inputs[1]), "metrics": list(csv.DictReader(source))}
         with JOB_LOCK:
             job.update(state="done", result=result, succeeded=1, processed=1)
     except Exception as exc:
@@ -253,7 +310,11 @@ def run_job(job, indices):
             job.update(state="running", started=time.time(), error="")
         root = Path(job["temp"].name)
         try:
-            if job["kind"] == "actual":
+            if job["kind"] == "model":
+                result = register_uploaded_model(job, root)
+                with JOB_LOCK:
+                    job.update(result=result, processed=1, succeeded=1)
+            elif job["kind"] == "actual":
                 result = build_actual_target(WORK_ROOT, job["work_order"], root)
                 try:
                     with MODEL_PATH.with_name("cv_predictions.csv").open(encoding="utf-8-sig", newline="") as source:
@@ -303,7 +364,7 @@ def run_job(job, indices):
                 now = time.time()
                 job.update(state="failed" if job["error"] else "done", current="", finished=now, updated=now)
                 job.pop("append_start", None)
-                if job["kind"] == "actual" or all(row["state"] == "included" for row in job["files"]):
+                if job["kind"] in {"actual", "model"} or all(row["state"] == "included" for row in job["files"]):
                     temp, job["temp"] = job["temp"], None
                 else:
                     temp = None
@@ -317,6 +378,19 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Serve the preview page or report the model used for prediction."""
         route = self.path.partition("?")[0]
+        if route == "/api/training-models":
+            models = []
+            for kind in ("registered", "candidates"):
+                for folder in sorted((MODEL_REGISTRY_ROOT / kind).glob("*")):
+                    if folder.name.startswith(".") or not folder.is_dir():
+                        continue
+                    try:
+                        info, _ = registered_model(folder)
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                        continue
+                    models.append({**info, "kind":kind})
+            self.send_json(200, {"models":models, "root":str(MODEL_REGISTRY_ROOT)})
+            return
         lookup = re.fullmatch(r"/api/jobs/([a-f0-9]{32})", route)
         if lookup:
             with JOB_LOCK:
@@ -454,6 +528,18 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.connection.settimeout(30)
             data = json.loads(self.rfile.read(length))
             ids = data["program_ids"]
+            model_id = data.get("baseline_model", "")
+            if model_id:
+                if not re.fullmatch(r"(?:registered|candidates)/[A-Za-z0-9][A-Za-z0-9_-]{0,79}", model_id):
+                    raise ValueError("기준 모델을 확인하세요.")
+                folder = MODEL_REGISTRY_ROOT / model_id
+                _, baseline = registered_model(folder)
+                reference = folder / "cv_predictions.csv"
+            else:
+                reference = MODEL_PATH.with_name("cv_predictions.csv")
+                baseline = {key: minutes for key, minutes, _ in reference_rows(reference)}
+                if len(baseline) != load_model()["rows"]:
+                    raise ValueError("운영 모델의 학습 목록을 확인할 수 없습니다.")
             if not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids):
                 raise ValueError("학습 후보를 선택하세요.")
             with JOB_LOCK:
@@ -462,9 +548,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     raise ValueError("완료된 실측 전처리 결과를 먼저 불러오세요.")
                 work = actual["work_order"]
                 result = actual["result"]
-                existing = result.get("existing_training_ids")
-                if existing is None:
-                    raise ValueError("운영 모델의 학습 목록을 확인할 수 없습니다.")
+                existing = {program for job, program in baseline if job == work.upper()}
                 confirmed = {normalize_program_id(row["program_id"]): float(row["run_minutes_total"])
                              for row in result["targets"]}
                 keys = {normalize_program_id(item) for item in ids}
@@ -475,12 +559,14 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다."})
                     return
                 job.update(state="queued", count=1)
-                WORKER.submit(train_job, job, {(work, key): confirmed[key] for key in keys})
+                WORKER.submit(train_job, job, {(work.upper(), key): confirmed[key] for key in keys}, baseline, reference)
                 self.send_json(202, snapshot(job))
         except (ValueError, TypeError, KeyError) as exc:
             self.send_json(400, {"error": str(exc)})
         except TimeoutError:
             self.send_json(408, {"error": "학습 요청 시간이 초과됐습니다."})
+        except OSError:
+            self.send_json(422, {"error": "기준 모델의 저장 파일을 읽을 수 없습니다."})
 
     def create_browser_job(self, append_to=None):
         """Validate a small manifest before reserving a queued job."""
@@ -493,7 +579,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             work, kind, files = data["work_order"], data["kind"], data["files"]
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", work):
                 raise ValueError("작업번호에는 영문, 숫자, 밑줄, 하이픈만 사용할 수 있습니다.")
-            if kind not in {"prediction", "actual"} or not isinstance(files, list) or not 0 < len(files) <= 2000:
+            if kind not in {"prediction", "actual", "model"} or not isinstance(files, list) or not 0 < len(files) <= 2000:
                 raise ValueError("작업 유형 또는 파일 개수가 올바르지 않습니다.")
             if append_to and kind != "prediction":
                 raise ValueError("예측 작업에만 프로그램을 추가할 수 있습니다.")
@@ -501,6 +587,13 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 actual_paths(WORK_ROOT, work)
                 if [file["path"] for file in files] != list(ACTUAL_FILES):
                     raise ValueError("필수 실측 CSV 세 파일을 확인하세요.")
+            if kind == "model":
+                names = {file["path"] for file in files}
+                required = MODEL_FILES - {MODEL_PATH.name.replace("_with_process", "_without_process")}
+                if not required <= names or not names <= MODEL_FILES | {"config.json"}:
+                    raise ValueError("모델 폴더의 필수 파일을 확인하세요.")
+                if work.casefold() == MODEL_PATH.parent.name.casefold():
+                    raise ValueError("운영 모델 이름은 등록할 수 없습니다.")
             rows = []
             for file in files:
                 path, size = file["path"], file["size"]
@@ -583,7 +676,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             job["receiving"].add(index)
         try:
             self.connection.settimeout(30)
-            dest = Path(job["temp"].name) / (rows[index]["path"] if job["kind"] == "actual" else str(index))
+            dest = Path(job["temp"].name) / (rows[index]["path"] if job["kind"] in {"actual", "model"} else str(index))
             save_upload(self.rfile, length, dest)
             with JOB_LOCK:
                 job["received"].add(index)
