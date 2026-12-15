@@ -58,6 +58,28 @@ MODEL_REGISTRY_ROOT = Path(os.environ.get("TOOLPATH_WEB_MODEL_ROOT") or
                            TRAINING_ANALYSIS_ROOT / "web_models").expanduser().resolve()
 MODEL_FILES = {MODEL_PATH.name, MODEL_PATH.name.replace("_with_process", "_without_process"),
                "metrics.csv", "cv_predictions.csv", "model2_performance_metrics.json"}
+REGISTERED_MODEL_TYPES = {
+    "numpy": {"dtype", "ndarray"},
+    "numpy._core.multiarray": {"scalar", "_reconstruct"},
+    "numpy.core.multiarray": {"scalar", "_reconstruct"},
+    "numpy._core.numeric": {"_frombuffer"},
+    "numpy.core.numeric": {"_frombuffer"},
+    "sklearn.preprocessing._data": {"StandardScaler"},
+    "sklearn.linear_model._huber": {"HuberRegressor"},
+    "sklearn.ensemble._forest": {"ExtraTreesRegressor"},
+    "sklearn.tree._classes": {"ExtraTreeRegressor"},
+    "sklearn.tree._tree": {"Tree"},
+}
+
+
+class RegisteredModelUnpickler(pickle.Unpickler):
+    """Allow only NumPy and scikit-learn types used by registered Model 2 files."""
+
+    def find_class(self, module, name):
+        """Reject globals outside the supported model format."""
+        if name not in REGISTERED_MODEL_TYPES.get(module, ()):
+            raise ValueError(f"등록 모델에서 지원하지 않는 형식입니다. ({module}.{name})")
+        return super().find_class(module, name)
 
 
 def registered_model(folder):
@@ -210,19 +232,22 @@ def preprocess_upload(stream, length, path):
 
 @lru_cache(maxsize=4)
 def load_model(path=None):
-    """Load an operating or server-trained Model 2 artifact."""
+    """Load a Model 2 artifact, restricting types for uploaded models."""
     with (path or MODEL_PATH).open("rb") as file:
+        if path is not None and path.is_relative_to((MODEL_REGISTRY_ROOT / "registered").resolve()):
+            return RegisteredModelUnpickler(file).load()
         return pickle.load(file)
 
 
 def prediction_model_path(model_id):
-    """Resolve a server-owned prediction model from its public ID."""
+    """Resolve a registered or trained prediction model from its public ID."""
     if model_id == "":
         return MODEL_PATH
-    if not isinstance(model_id, str) or not re.fullmatch(rf"candidates/{IDENTIFIER}", model_id):
-        raise ValueError("운영 모델 또는 서버에서 추가 학습한 모델을 선택하세요.")
-    root = (MODEL_REGISTRY_ROOT / "candidates").resolve()
-    path = root / model_id.split("/")[1] / MODEL_PATH.name
+    match = re.fullmatch(rf"(registered|candidates)/({IDENTIFIER})", model_id) if isinstance(model_id, str) else None
+    if not match:
+        raise ValueError("운영·등록·추가 학습 모델 중에서 선택하세요.")
+    root = (MODEL_REGISTRY_ROOT / match[1]).resolve()
+    path = root / match[2] / MODEL_PATH.name
     if path.resolve() != path or not path.is_file():
         raise ValueError("선택한 예측 모델을 서버에서 찾지 못했습니다.")
     return path

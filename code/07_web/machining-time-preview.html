@@ -1820,15 +1820,12 @@ function modelActions(key) {
     renderModelVersions();
   };
   action.append(button);
-  if (!key || key.startsWith("candidates/")) {
-    const selected = predictionModel === key;
-    const predict = element("button",selected ? "신규 예측 모델로 선택됨" : "신규 예측 모델로 선택");
-    predict.type = "button";
-    predict.setAttribute("aria-pressed",String(selected));
-    predict.onclick = () => selectPredictionModel(key);
-    action.append(predict);
-  }
-  action.append(...modelDownloads(key || "active"));
+  const predictionSelected = predictionModel === key;
+  const predict = element("button",predictionSelected ? "신규 예측 모델로 선택됨" : "신규 예측 모델로 선택");
+  predict.type = "button";
+  predict.setAttribute("aria-pressed",String(predictionSelected));
+  predict.onclick = () => selectPredictionModel(key);
+  action.append(predict,...modelDownloads(key || "active"));
   return action;
 }
 
@@ -1860,9 +1857,8 @@ async function refreshTrainingModels(preferred) {
     for (const item of listing.models) trainingModels.set(item.kind + "/" + item.id,item);
     const predictionSelect = byId("prediction-model");
     predictionSelect.replaceChildren(new Option("run_5 (기본)",""), ...[...trainingModels]
-      .filter(([key]) => key.startsWith("candidates/"))
-      .map(([key,item]) => new Option(item.id,key)));
-    if (predictionModel && (!predictionModel.startsWith("candidates/") || !trainingModels.has(predictionModel))) {
+      .map(([key,item]) => new Option(item.id + (item.kind === "registered" ? " (등록)" : " (추가 학습)"),key)));
+    if (predictionModel && !trainingModels.has(predictionModel)) {
       predictionModel = "";
       try { localStorage.removeItem(predictionModelKey); } catch {}
     }
