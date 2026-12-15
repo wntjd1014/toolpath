@@ -500,10 +500,15 @@ const polling = new Set();
 let pendingInventory = null;
 let trainingState = null;
 
-// Keep only private job IDs and display labels in this browser.
+// Keep the browser's job list and prediction start times across reloads.
 function rememberJobs() {
   try { localStorage.setItem(jobStorageKey,JSON.stringify(jobs)); } catch {}
   try { sessionStorage.setItem(jobStorageKey,activeJob); } catch {}
+}
+
+// Express the button click on the server's clock so it can be compared with the finish time.
+function predictionStartOnServer(started, snapshot) {
+  return snapshot.now * 1000 - (Date.now() - started);
 }
 
 // Read a server snapshot or surface its error message.
@@ -690,9 +695,9 @@ function applyJob(data) {
   initialTotal = programs.reduce((total,row) => total + (row.seconds ?? 0),0);
   predictionRun = data.state === "uploading" ? null : {running:data.state === "running" || data.state === "queued", count:data.count,
     queued:data.state === "queued", processed:data.processed, succeeded:data.succeeded, current:data.current, stage:data.progress?.stage,
-    started:(data.started ?? data.now)*1000, finished:data.finished ? data.finished*1000 : null,
+    started:jobs[data.id].predictionStarted ?? (data.started ?? data.now)*1000, finished:data.finished ? data.finished*1000 : null,
     fileStarted:(data.file_started ?? data.now)*1000, successBytes:data.success_bytes, successSeconds:data.success_seconds,
-    remainingBytes:data.remaining_bytes, serverClock:true, clockOffset:data.now*1000 - Date.now()};
+    remainingBytes:data.remaining_bytes, clockOffset:data.now*1000 - Date.now()};
   render(data.error || (data.state === "uploading" ? (data.append_start != null ?
     (programs.some(row => row.needsUpload) ? "전송이 끝나지 않은 추가 파일을 다시 선택하세요." : "추가 파일 전송이 완료됐습니다. 예측을 시작하세요.") :
     "전송이 끝나지 않았습니다. NC 폴더를 다시 선택할 수 있습니다.") :
@@ -779,10 +784,10 @@ async function openJob(id) {
 }
 
 // Stage individual files so the reverse proxy size limit applies per file.
-async function submitJob(work, kind, name, inputs, appendTo = "") {
+async function submitJob(work, kind, name, inputs, appendTo = "", started = Date.now()) {
   if (submitting) return;
   submitting = true;
-  uploadProgress = {kind, count:inputs.length, processed:0, current:"", started:Date.now(),
+  uploadProgress = {kind, count:inputs.length, processed:0, current:"", started,
     bytes:0, totalBytes:inputs.reduce((sum,row) => sum + row.file.size,0)};
   if (kind === "actual") renderComparison();
   renderJobList();
@@ -797,6 +802,7 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
     appendAccepted = Boolean(appendTo);
     const id = appendTo || staged.id;
     jobs[id] = {work,kind,name,state:"uploading"};
+    if (kind === "prediction" && staged) jobs[id].predictionStarted = predictionStartOnServer(started,staged);
     activeJob = id;
     renderJobList();
     if (kind === "actual") actualCompanionId = "";
@@ -820,6 +826,7 @@ async function submitJob(work, kind, name, inputs, appendTo = "") {
       sendingPath = "";
     }
     const result = await jobRequest("/" + id + "/start",{method:"POST"});
+    if (kind === "prediction") jobs[id].predictionStarted ??= predictionStartOnServer(started,result);
     uploadProgress = null;
     jobs[id].state = result.state;
     rememberJobs();
@@ -863,21 +870,22 @@ function renderPredictionProgress() {
     return;
   }
   const percent = Math.round(100 * run.processed / run.count);
+  const now = run.finished ?? (Date.now() + run.clockOffset);
+  const elapsed = Math.max(0, (now - run.started) / 1000);
   if (run.queued) {
     byId("prediction-progress-label").textContent = "서버 대기열 · " + run.count + "개";
-    byId("prediction-timing").textContent = "";
+    byId("prediction-timing").textContent = "경과 " + duration(elapsed) + " · 예상 남은 시간 추정 중";
     return;
   }
-  const now = run.finished ?? (run.serverClock ? Date.now() + run.clockOffset : performance.now());
-  const elapsed = Math.max(0, (now - run.started) / 1000);
   const estimated = run.successBytes ? run.successSeconds * run.remainingBytes / run.successBytes : null;
   const remaining = estimated === null ? null : estimated - (now - run.fileStarted) / 1000;
   byId("prediction-progress-label").textContent =
     (run.retry ? "재시도" : "예측") + " · 처리 " + run.processed + "/" + run.count + "개 (" + percent +
     "%) · 성공 " + run.succeeded + "개 · 실패 " + (run.processed - run.succeeded) + "개" +
     (run.current ? " · " + (run.stage || "처리 중") + " · " + run.current : "");
-  byId("prediction-timing").textContent = "경과 " + duration(elapsed) + " · 예상 남은 시간 " +
-    (!run.running ? duration(0) : remaining === null ? "추정 중" : remaining < 1 ? "1초 미만 또는 처리 중" : duration(remaining));
+  byId("prediction-timing").textContent = run.running ? "경과 " + duration(elapsed) + " · 예상 남은 시간 " +
+    (remaining === null ? "추정 중" : remaining < 1 ? "1초 미만 또는 처리 중" : duration(remaining)) :
+    "총 경과 " + duration(elapsed);
 }
 
 // Show completed transfer counts separately from server processing.
@@ -934,6 +942,7 @@ function renderActualProgress() {
 // Submit a new prediction or retry only the failed files retained by the server.
 async function startPrediction(retry) {
   if (submitting || predictionRun?.running) return;
+  const started = Date.now();
   const view = activeView;
   await pendingInventory;
   if (view !== activeView || submitting || predictionRun?.running) return;
@@ -946,6 +955,7 @@ async function startPrediction(retry) {
     try {
       const data = await jobRequest("/" + predictionJobId + "/retry",{method:"POST"});
       jobs[data.id].state = data.state;
+      jobs[data.id].predictionStarted = predictionStartOnServer(started,data);
       rememberJobs();
       applyJob(data);
       setTimeout(() => pollJob(data.id),0);
@@ -957,7 +967,7 @@ async function startPrediction(retry) {
       (!inputs.length && !programs.some(row => row.pendingAppend))) return;
   localWorkOrder = work;
   void connectActualFolder(work);
-  await submitJob(work,"prediction",selectedFolder || "개별 파일",inputs,predictionJobId);
+  await submitJob(work,"prediction",selectedFolder || "개별 파일",inputs,predictionJobId,started);
 }
 
 // 사용자 문자열을 HTML로 해석하지 않고 표와 보고서에 넣는다.
@@ -1553,11 +1563,14 @@ function showTrainingResult(section, result) {
   section.className = "training-result";
   const details = element("dl");
   details.append(element("dt","모델 버전"),element("dd",result.version),
-    element("dt","학습 데이터"),element("dd",result.rows + "행"),element("dt","서버 저장 경로"));
-  const path = element("dd");
-  path.style.overflowWrap = "anywhere";
-  path.append(element("code",result.output));
-  details.append(path);
+    element("dt","학습 데이터"),element("dd",result.rows + "행"));
+  for (const [label, value] of [["모델 저장 경로",result.output],["작업번호 학습 데이터 저장 경로",result.data_folder]]) {
+    if (!value) continue;
+    const path = element("dd");
+    path.style.overflowWrap = "anywhere";
+    path.append(element("code",value));
+    details.append(element("dt",label),path);
+  }
   const actions = element("div",undefined,"controls");
   actions.append(...modelDownloads("candidates/" + result.version));
   const table = element("table"), head = element("thead"), heading = element("tr"), body = element("tbody");

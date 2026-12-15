@@ -48,7 +48,7 @@ from predict_nc_times import predict_program
 from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
 from train_model import train_and_save
-from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target, find_actual_folders
+from actual_runtime import ACTUAL_FILES, TARGET_FIELDS, actual_paths, build_actual_target, find_actual_folders
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
 from prediction_history import IDENTIFIER, history_folder, latest_results, read_history, save_prediction, saved_models
 
@@ -326,11 +326,14 @@ def packaged_training_features(analysis, reference, baseline):
                 raise ValueError(f"{path}: 작업번호가 다르거나 프로그램 ID가 중복됩니다. {program}")
             exact[program] = row
             aliases.setdefault(program.removeprefix("force/"), []).append(row)
+        previous_count = len(result)
         for key, minutes, feed in entries:
             if key[0] != work:
                 continue
             program = key[1]
             matches = [exact[program]] if program in exact else aliases.get(program.removeprefix("force/"), [])
+            if not matches:
+                continue
             if len(matches) != 1:
                 raise ValueError(f"{path}: 기준 모델의 프로그램을 하나로 확인할 수 없습니다. {program}")
             row = matches[0]
@@ -342,8 +345,72 @@ def packaged_training_features(analysis, reference, baseline):
             row = {**row, "_work_order":work, "program_id":program, "program_file":name, "process_folder":folder}
             validate_features(path, row)
             result[key] = (row, cached_feed)
-        sources.append(path)
+        if len(result) > previous_count:
+            sources.append(path)
     return result, sources
+
+
+def save_work_order_training_data(folder, work, metadata, actual, feed, matrix):
+    """Merge the trained rows for this work order and publish three consistent CSVs."""
+    feature_fields = ("work_order", "program_id", "program_file", "process_folder",
+                      *training.PIPELINE_FEATURES, TIME_FEATURE)
+    data_fields = (*feature_fields, training.PIPELINE_TARGET)
+    rows = {}
+    existing = folder / "training_data.csv"
+    if existing.is_file():
+        existing_fields, existing_rows = training.load_training_datasets([existing], training.PIPELINE_TARGET)
+        missing = set(data_fields) - set(existing_fields)
+        if missing:
+            raise ValueError(f"{existing}: 필수 열 누락 {sorted(missing)}")
+        data_fields = tuple(dict.fromkeys((*existing_fields, *data_fields)))
+        for row in existing_rows:
+            program = normalize_program_id(row["program_id"])
+            if row["work_order"].strip().upper() != work or not program or program in rows:
+                raise ValueError(f"{existing}: 작업번호가 다르거나 프로그램 ID가 중복됩니다. {program}")
+            rows[program] = row
+
+    fields, values = matrix
+    feature_indices = {field: fields.index(field) for field in training.PIPELINE_FEATURES}
+    for row, minutes, feed_minutes, features in zip(metadata, actual, feed, values, strict=True):
+        if row["work_order"].strip().upper() != work:
+            continue
+        program = normalize_program_id(row["program_id"])
+        rows[program] = {
+            **rows.get(program, {}), **row, "work_order":work, "program_id":program, TIME_FEATURE:float(feed_minutes),
+            **{field:features[index] for field, index in feature_indices.items()},
+            training.PIPELINE_TARGET:float(minutes),
+        }
+
+    files = {"nc_program_features.csv":feature_fields, "program_target.csv":TARGET_FIELDS,
+             "training_data.csv":data_fields}
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".training-data-", dir=folder.parent) as temporary:
+        staged = Path(temporary) / "data"
+        staged.mkdir()
+        for name, columns in files.items():
+            training.write_csv(staged / name, columns,
+                               ({field:rows[key].get(field, "") for field in columns} for key in sorted(rows)))
+        if not folder.exists():
+            staged.rename(folder)
+            return
+
+        backups = Path(temporary) / "backups"
+        backups.mkdir()
+        for name in files:
+            if (folder / name).exists():
+                shutil.copyfile(folder / name, backups / name)
+        published = []
+        try:
+            for name in files:
+                (staged / name).replace(folder / name)
+                published.append(name)
+        except OSError:
+            for name in reversed(published):
+                if (backups / name).exists():
+                    (backups / name).replace(folder / name)
+                else:
+                    (folder / name).unlink()
+            raise
 
 
 def compare_validation(reference, metrics):
@@ -374,8 +441,11 @@ def train_job(job, targets, baseline, reference):
         inputs[0]["datasets"] = [str(path) for path in sources]
         inputs[0]["reference_run"] = str(reference)
         inputs[0]["additional_targets"] = [{"work_order": work, "program_id": pid, "run_minutes_total": minutes}
-                                           for (work, pid), minutes in targets.items()]
-        output = candidate_output(inputs[1])
+                                           for (work, pid), minutes in sorted(targets.items())]
+        _, metadata, actual, feed, _, _, matrices = inputs
+        work = job["work_order"].strip().upper()
+        data_folder = history_folder(analysis, work).parent
+        output = candidate_output(metadata)
         output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".training-", dir=output.parent) as temporary:
             staged = Path(temporary) / output.name
@@ -384,7 +454,12 @@ def train_job(job, targets, baseline, reference):
             comparison = compare_validation(reference, metrics)
             registered_model(staged)
             staged.rename(output)
-        result = {"version":output.name, "output":str(output), "rows":len(inputs[1]),
+            try:
+                save_work_order_training_data(data_folder, work, metadata, actual, feed, matrices["with_process"])
+            except Exception:
+                output.rename(staged)
+                raise
+        result = {"version":output.name, "output":str(output), "rows":len(metadata), "data_folder":str(data_folder),
                   "metrics":metrics, "comparison":comparison}
         with JOB_LOCK:
             job.update(state="done", result=result, succeeded=1, processed=1)

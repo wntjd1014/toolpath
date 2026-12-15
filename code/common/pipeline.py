@@ -134,14 +134,15 @@ def save_cache(path, updates):
 
 def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, confirmed_targets=None,
                        saved_baseline=None, baseline_keys=(), packaged_baseline=None):
-    """Join confirmed runtimes to validated program features in training order."""
+    """Join confirmed runtimes and features in stable work order and program ID order."""
     target_paths = [get_reviewed_target_path(analysis_root, job) for job in work_orders] if confirmed_targets is None else []
     targets = confirmed_targets if confirmed_targets is not None else {
         (job, key): minutes for job, path in zip(work_orders, target_paths, strict=True)
         for key, minutes in read_reviewed_targets(path, job).items()
     }
     packaged = packaged_baseline or {}
-    pending_keys = [key for key in targets if key not in packaged]
+    keys = sorted(targets)
+    pending_keys = [key for key in keys if key not in packaged]
     roots, programs = {}, {}
     for job in sorted({key[0] for key in pending_keys}):
         nc_root = get_dataset_paths(job, work_root=work_root).nc_root
@@ -149,7 +150,6 @@ def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, con
             raise FileNotFoundError(f"NC folder not found: {nc_root}")
         roots[job] = nc_root
         programs.update({(job, key): path for key, path in index_nc_files(nc_root).items()})
-    keys = list(targets)
     duplicates = [key for key in pending_keys if key in programs and programs[key] is None]
     if duplicates:
         raise ValueError(f"중복된 원본 NC 프로그램: {duplicates}")
