@@ -50,8 +50,7 @@ from train_model2_linear_residual import predict_model
 from train_model import train_and_save
 from actual_runtime import ACTUAL_FILES, TARGET_FIELDS, actual_paths, build_actual_target, find_actual_folders
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
-from prediction_history import (IDENTIFIER, history_folder, latest_results, read_history, save_prediction,
-                                saved_models, save_training_predictions)
+from prediction_history import IDENTIFIER, history_folder, latest_results, read_history, save_prediction, saved_models
 
 OPERATION_ROOT = Path(os.environ.get("TOOLPATH_OPERATION_ROOT") or WORK_ROOT / "toolpath_operation").expanduser().resolve()
 TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(OPERATION_ROOT)
@@ -209,11 +208,24 @@ def preprocess_upload(stream, length, path):
                 "basic_features": basic, "engineered_features": engineered, "feed_time": feed_time}
 
 
-@lru_cache(maxsize=1)
-def load_model():
-    """Load the fixed local Model 2 artifact once per server process."""
-    with MODEL_PATH.open("rb") as file:
+@lru_cache(maxsize=4)
+def load_model(path=None):
+    """Load an operating or server-trained Model 2 artifact."""
+    with (path or MODEL_PATH).open("rb") as file:
         return pickle.load(file)
+
+
+def prediction_model_path(model_id):
+    """Resolve a server-owned prediction model from its public ID."""
+    if model_id == "":
+        return MODEL_PATH
+    if not isinstance(model_id, str) or not re.fullmatch(rf"candidates/{IDENTIFIER}", model_id):
+        raise ValueError("운영 모델 또는 서버에서 추가 학습한 모델을 선택하세요.")
+    root = (MODEL_REGISTRY_ROOT / "candidates").resolve()
+    path = root / model_id.split("/")[1] / MODEL_PATH.name
+    if path.resolve() != path or not path.is_file():
+        raise ValueError("선택한 예측 모델을 서버에서 찾지 못했습니다.")
+    return path
 
 
 def encode_process(fields, feature_names):
@@ -262,7 +274,7 @@ def predict_upload(stream, length, path):
     return {**result, "status": "predicted", "predicted_seconds": seconds}
 
 
-def predict_staged_program(source, relative_path, work_order, cache, *, progress=None):
+def predict_staged_program(source, relative_path, work_order, cache, model, *, progress=None):
     """Predict one staged NC program using the training pipeline's feature cache."""
     program_id = normalize_program_id(relative_path)
     key = work_order.strip().upper(), program_id
@@ -272,7 +284,7 @@ def predict_staged_program(source, relative_path, work_order, cache, *, progress
         progress("가공시간 계산")
     row = {**features, "process_folder": program_id.rpartition("/")[0],
            TIME_FEATURE: float(features[TIME_FEATURE])}
-    _, minutes = predict_program(row, None, load_model())
+    _, minutes = predict_program(row, None, model)
     if refreshed:
         save_cache(FEATURE_CACHE_PATH, {key: features})
         cache[key] = features
@@ -467,7 +479,7 @@ def train_job(job, targets, baseline, reference):
         inputs[0]["reference_run"] = str(reference)
         inputs[0]["additional_targets"] = [{"work_order": work, "program_id": pid, "run_minutes_total": minutes}
                                            for (work, pid), minutes in sorted(targets.items())]
-        _, metadata, actual, feed, rapid, _, matrices = inputs
+        _, metadata, actual, feed, _, _, matrices = inputs
         work = job["work_order"].strip().upper()
         data_folder = history_folder(analysis, work).parent
         output = candidate_output(metadata)
@@ -478,24 +490,14 @@ def train_job(job, targets, baseline, reference):
             metrics = training.read_csv(staged / "metrics.csv")
             comparison = compare_validation(reference, metrics)
             registered_model(staged)
-            with (staged / MODEL_PATH.name).open("rb") as model_file:
-                fitted = pickle.load(model_file)
-            _, _, _, minutes = predict_model(fitted, matrices["with_process"][1], feed, rapid)
-            predictions = [(row["program_id"], float(value) * 60)
-                           for row, value in zip(metadata, minutes, strict=True)
-                           if row["work_order"].strip().upper() == work]
-            prediction_folder = history_folder(analysis, work, output.name)
-            save_training_predictions(prediction_folder, work, uuid4().hex, predictions)
+            staged.rename(output)
             try:
-                staged.rename(output)
                 save_work_order_training_data(data_folder, work, metadata, actual, feed, matrices["with_process"])
             except Exception:
-                if not staged.exists():
-                    output.rename(staged)
-                shutil.rmtree(prediction_folder)
+                output.rename(staged)
                 raise
         result = {"version":output.name, "output":str(output), "rows":len(metadata), "data_folder":str(data_folder),
-                  "work_order":work, "prediction_folder":str(prediction_folder),
+                  "work_order":work,
                   "metrics":metrics, "comparison":comparison}
         with JOB_LOCK:
             job.update(state="done", result=result, succeeded=1, processed=1)
@@ -568,6 +570,9 @@ def run_job(job, indices):
                 with JOB_LOCK:
                     job.update(result=result, processed=1, succeeded=1)
             else:
+                model_path = prediction_model_path(job.get("model_id", ""))
+                model_version = model_path.parent.name
+                model = load_model(model_path) if job.get("model_id") else load_model()
                 cache = read_program_index(FEATURE_CACHE_PATH) if FEATURE_CACHE_PATH.exists() else {}
                 run_id = uuid4().hex
                 for index in indices:
@@ -581,19 +586,19 @@ def run_job(job, indices):
                             with JOB_LOCK:
                                 job["progress"] = {"stage":stage}
 
-                        seconds = predict_staged_program(root / str(index), row["path"], job["work_order"], cache,
+                        seconds = predict_staged_program(root / str(index), row["path"], job["work_order"], cache, model,
                                                          progress=report_prediction)
                     except Exception as exc:
                         print(f"Queued prediction failed for {row['path']}: {exc!r}", file=sys.stderr, flush=True)
                         reason = str(exc) if isinstance(exc, ValueError) else "NC 전처리 또는 모델 실행 오류. 서버 로그를 확인하세요."
                         if isinstance(exc, KeyError):
                             reason = f"모델 입력 항목 누락 ({exc})"
-                        save_prediction(TRAINING_ANALYSIS_ROOT, job["work_order"], MODEL_PATH.parent.name,
+                        save_prediction(TRAINING_ANALYSIS_ROOT, job["work_order"], model_version,
                                         run_id, row["path"], None, reason)
                         with JOB_LOCK:
                             row.update(state="failed", reason=reason)
                     else:
-                        save_prediction(TRAINING_ANALYSIS_ROOT, job["work_order"], MODEL_PATH.parent.name,
+                        save_prediction(TRAINING_ANALYSIS_ROOT, job["work_order"], model_version,
                                         run_id, row["path"], seconds, None)
                         with JOB_LOCK:
                             row.update(state="included", seconds=seconds, reason="")
@@ -930,6 +935,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 raise ValueError("작업 유형 또는 파일 개수가 올바르지 않습니다.")
             if append_to and kind != "prediction":
                 raise ValueError("예측 작업에만 프로그램을 추가할 수 있습니다.")
+            model_id = data.get("prediction_model", "") if kind == "prediction" else ""
+            model_version = prediction_model_path(model_id).parent.name if kind == "prediction" else None
             if kind == "actual":
                 actual_paths(OPERATION_ROOT, work)
                 if [file["path"] for file in files] != list(ACTUAL_FILES):
@@ -967,6 +974,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 if not job or job["kind"] != kind or job["work_order"] != work:
                     self.send_json(404, {"error": "같은 작업번호의 예측 기록을 찾지 못했습니다."})
                     return
+                if job.get("model_id", "") != model_id:
+                    self.send_json(409, {"error":"기존 작업과 다른 예측 모델입니다. 새 예측을 시작하세요."})
+                    return
                 try:
                     indices = append_prediction(job, rows)
                 except ValueError as exc:
@@ -977,7 +987,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     return
             self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다. 관리자에게 문의하세요."})
             return
-        job = create_job(work, kind, rows)
+        job = create_job(work, kind, rows, model_id=model_id, model_version=model_version)
         if job is None:
             self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다. 관리자에게 문의하세요."})
         else:

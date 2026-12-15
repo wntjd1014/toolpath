@@ -21,7 +21,7 @@ def bytes_reserved():
                for row in job["files"][job["stage_start"]:])
 
 
-def create_job(work, kind, files):
+def create_job(work, kind, files, *, model_id="", model_version=None):
     """Reserve a private temporary directory and a browser job identifier."""
     with LOCK:
         now = time.time()
@@ -35,6 +35,7 @@ def create_job(work, kind, files):
         if len(JOBS) >= MAX_JOBS or bytes_reserved() + sum(file["size"] for file in files) > MAX_STAGED_BYTES:
             return None
         job = {"id": uuid4().hex, "work_order": work, "kind": kind, "state": "uploading",
+               "model_id": model_id, "model_version": model_version,
                "files": files, "received": set(), "receiving": set(), "updated": now,
                "started": None, "finished": None, "current": "", "processed": 0, "count": len(files),
                "succeeded": 0, "success_seconds": 0, "success_bytes": 0, "remaining_bytes": 0,
@@ -78,4 +79,5 @@ def snapshot(job):
         keys = ("id", "work_order", "kind", "state", "started", "finished", "current", "processed", "count",
                 "succeeded", "success_seconds", "success_bytes", "remaining_bytes", "file_started", "result", "error", "progress")
         return {**{key: job[key] for key in keys}, "files": [dict(file) for file in job["files"]],
+                "model_id": job.get("model_id", ""), "model_version": job.get("model_version"),
                 "received": sorted(job["received"]), "append_start": job.get("append_start"), "now": time.time()}
