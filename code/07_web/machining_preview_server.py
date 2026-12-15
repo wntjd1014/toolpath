@@ -668,11 +668,16 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     result = {"models":saved_models(TRAINING_ANALYSIS_ROOT, work)}
                 else:
                     base = TRAINING_ANALYSIS_ROOT / "work_orders"
-                    result = {"work_orders":sorted(path.name for path in base.glob("*")
-                                                   if re.fullmatch(IDENTIFIER, path.name)
-                                                   and path.resolve().is_relative_to(base.resolve())
-                                                   and (saved_models(TRAINING_ANALYSIS_ROOT, path.name)
-                                                        or saved_actual_path(path.name).is_file()))}
+                    work_orders, prediction_work_orders = [], []
+                    for path in sorted(base.glob("*")):
+                        if not re.fullmatch(IDENTIFIER, path.name) or not path.resolve().is_relative_to(base.resolve()):
+                            continue
+                        if saved_models(TRAINING_ANALYSIS_ROOT, path.name):
+                            prediction_work_orders.append(path.name)
+                            work_orders.append(path.name)
+                        elif saved_actual_path(path.name).is_file():
+                            work_orders.append(path.name)
+                    result = {"work_orders":work_orders, "prediction_work_orders":prediction_work_orders}
                 self.send_json(200, result)
             except FileNotFoundError:
                 self.send_json(404, {"error":"저장된 예측 결과가 없습니다."})
