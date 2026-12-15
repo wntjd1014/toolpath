@@ -50,7 +50,8 @@ from train_model2_linear_residual import predict_model
 from train_model import train_and_save
 from actual_runtime import ACTUAL_FILES, TARGET_FIELDS, actual_paths, build_actual_target, find_actual_folders
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
-from prediction_history import IDENTIFIER, history_folder, latest_results, read_history, save_prediction, saved_models
+from prediction_history import (IDENTIFIER, history_folder, latest_results, read_history, save_prediction,
+                                saved_models, save_training_predictions)
 
 OPERATION_ROOT = Path(os.environ.get("TOOLPATH_OPERATION_ROOT") or WORK_ROOT / "toolpath_operation").expanduser().resolve()
 TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(OPERATION_ROOT)
@@ -426,6 +427,30 @@ def compare_validation(reference, metrics):
     return comparisons
 
 
+def saved_actual_path(work):
+    """Resolve the durable comparison result for a work order."""
+    folder = history_folder(TRAINING_ANALYSIS_ROOT, work).parent
+    path = folder / "actual_comparison.json"
+    if not path.resolve().is_relative_to(folder.resolve()):
+        raise ValueError("실측 저장 경로가 올바르지 않습니다.")
+    return path
+
+
+def save_actual_result(result):
+    """Publish all confirmed targets and review reasons together."""
+    path = saved_actual_path(result["work_order"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".actual-", dir=path.parent) as temporary:
+        staged = Path(temporary) / path.name
+        staged.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        staged.replace(path)
+
+
+def load_actual_result(work):
+    """Read the comparison data without depending on a running job."""
+    return json.loads(saved_actual_path(work).read_text(encoding="utf-8"))
+
+
 def train_job(job, targets, baseline, reference):
     """Fit a separate candidate on the saved targets plus selected reviewed rows."""
     analysis = TRAINING_ANALYSIS_ROOT
@@ -442,7 +467,7 @@ def train_job(job, targets, baseline, reference):
         inputs[0]["reference_run"] = str(reference)
         inputs[0]["additional_targets"] = [{"work_order": work, "program_id": pid, "run_minutes_total": minutes}
                                            for (work, pid), minutes in sorted(targets.items())]
-        _, metadata, actual, feed, _, _, matrices = inputs
+        _, metadata, actual, feed, rapid, _, matrices = inputs
         work = job["work_order"].strip().upper()
         data_folder = history_folder(analysis, work).parent
         output = candidate_output(metadata)
@@ -453,13 +478,24 @@ def train_job(job, targets, baseline, reference):
             metrics = training.read_csv(staged / "metrics.csv")
             comparison = compare_validation(reference, metrics)
             registered_model(staged)
-            staged.rename(output)
+            with (staged / MODEL_PATH.name).open("rb") as model_file:
+                fitted = pickle.load(model_file)
+            _, _, _, minutes = predict_model(fitted, matrices["with_process"][1], feed, rapid)
+            predictions = [(row["program_id"], float(value) * 60)
+                           for row, value in zip(metadata, minutes, strict=True)
+                           if row["work_order"].strip().upper() == work]
+            prediction_folder = history_folder(analysis, work, output.name)
+            save_training_predictions(prediction_folder, work, uuid4().hex, predictions)
             try:
+                staged.rename(output)
                 save_work_order_training_data(data_folder, work, metadata, actual, feed, matrices["with_process"])
             except Exception:
-                output.rename(staged)
+                if not staged.exists():
+                    output.rename(staged)
+                shutil.rmtree(prediction_folder)
                 raise
         result = {"version":output.name, "output":str(output), "rows":len(metadata), "data_folder":str(data_folder),
+                  "work_order":work, "prediction_folder":str(prediction_folder),
                   "metrics":metrics, "comparison":comparison}
         with JOB_LOCK:
             job.update(state="done", result=result, succeeded=1, processed=1)
@@ -528,6 +564,7 @@ def run_job(job, indices):
                     ]
                 except (OSError, ValueError, KeyError, csv.Error):
                     result["existing_training_ids"] = None
+                save_actual_result(result)
                 with JOB_LOCK:
                     job.update(result=result, processed=1, succeeded=1)
             else:
@@ -604,13 +641,24 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     result = {"work_orders":sorted(path.name for path in base.glob("*")
                                                    if re.fullmatch(IDENTIFIER, path.name)
                                                    and path.resolve().is_relative_to(base.resolve())
-                                                   and saved_models(TRAINING_ANALYSIS_ROOT, path.name))}
+                                                   and (saved_models(TRAINING_ANALYSIS_ROOT, path.name)
+                                                        or saved_actual_path(path.name).is_file()))}
                 self.send_json(200, result)
             except FileNotFoundError:
                 self.send_json(404, {"error":"저장된 예측 결과가 없습니다."})
             except (ValueError, OSError) as error:
                 self.log_error("Saved prediction lookup failed: %r", error)
                 self.send_json(500, {"error":"저장된 예측 결과를 읽지 못했습니다."})
+            return
+        stored_actual = re.fullmatch(rf"/api/saved-actual/({IDENTIFIER})", route)
+        if stored_actual:
+            try:
+                self.send_json(200, load_actual_result(stored_actual[1]))
+            except FileNotFoundError:
+                self.send_json(404, {"error":"저장된 실측 결과가 없습니다."})
+            except (OSError, ValueError) as error:
+                self.log_error("Saved actual lookup failed: %r", error)
+                self.send_json(500, {"error":"저장된 실측 결과를 읽지 못했습니다."})
             return
         lookup_actual = re.fullmatch(r"/api/actual-folders/([A-Za-z0-9][A-Za-z0-9_-]{0,79})", route)
         if lookup_actual:
@@ -809,11 +857,16 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids):
                 raise ValueError("학습 후보를 선택하세요.")
             with JOB_LOCK:
-                actual = JOBS.get(data["actual_job_id"])
-                if not actual or actual["kind"] != "actual" or actual["state"] != "done":
-                    raise ValueError("완료된 실측 전처리 결과를 먼저 불러오세요.")
-                work = actual["work_order"]
-                result = actual["result"]
+                actual = JOBS.get(data.get("actual_job_id"))
+                if actual and actual["kind"] == "actual" and actual["state"] == "done":
+                    result = actual["result"]
+                else:
+                    work = data.get("work_order", "")
+                    try:
+                        result = load_actual_result(work)
+                    except FileNotFoundError:
+                        raise ValueError("완료된 실측 전처리 결과를 먼저 불러오세요.") from None
+                work = result["work_order"]
                 existing = {program for job, program in baseline if job == work.upper()}
                 confirmed = {normalize_program_id(row["program_id"]): float(row["run_minutes_total"])
                              for row in result["targets"]}
@@ -1013,6 +1066,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 for name, size in zip(ACTUAL_FILES, lengths):
                     save_upload(self.rfile, size, root / name)
                 result = build_actual_target(OPERATION_ROOT, work_order, root, code_root=WORK_ROOT / "code")
+                save_actual_result(result)
         except TimeoutError:
             self.send_json(408, {"error": "파일 전송 시간이 초과됐습니다."})
         except ValueError as exc:

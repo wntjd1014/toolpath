@@ -5,7 +5,8 @@ import json
 import os
 import re
 from datetime import datetime, timezone
-from tempfile import NamedTemporaryFile
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from common.program_ids import normalize_program_id
 
@@ -46,12 +47,35 @@ def latest_results(history):
     return list(latest.values())
 
 
+def prediction_record(work, model, run_id, program, seconds, error):
+    """Build a prediction record in the shared archive format."""
+    return dict(zip(FIELDS, (run_id, datetime.now(timezone.utc).isoformat(), work.upper(), model, program,
+                             "failed" if seconds is None else "succeeded", seconds, error or None)))
+
+
+def save_training_predictions(folder, work, run_id, predictions):
+    """Publish a complete prediction archive for a newly fitted model."""
+    records = [prediction_record(work, folder.name, run_id, program, seconds, None)
+               for program, seconds in predictions]
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".predictions-", dir=folder.parent) as temporary:
+        staged = Path(temporary) / "results"
+        staged.mkdir()
+        with (staged / HISTORY_FILE).open("w", encoding="utf-8") as log:
+            for record in records:
+                log.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+        with (staged / "predictions.csv").open("w", encoding="utf-8-sig", newline="") as output:
+            writer = csv.DictWriter(output, fieldnames=FIELDS)
+            writer.writeheader()
+            writer.writerows(records)
+        staged.rename(folder)
+
+
 def save_prediction(root, work, model, run_id, program, seconds, error):
     """Write one attempt durably and atomically replace the latest results CSV."""
     folder = history_folder(root, work, model)
     folder.mkdir(parents=True, exist_ok=True)
-    record = dict(zip(FIELDS, (run_id, datetime.now(timezone.utc).isoformat(), work.upper(), model, program,
-                               "failed" if seconds is None else "succeeded", seconds, error or None)))
+    record = prediction_record(work, model, run_id, program, seconds, error)
     path = folder / HISTORY_FILE
     if not path.resolve().is_relative_to(folder.resolve()):
         raise ValueError("예측 이력 경로가 올바르지 않습니다.")

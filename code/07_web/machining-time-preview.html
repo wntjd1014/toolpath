@@ -557,13 +557,31 @@ async function savedPredictionRequest(...parts) {
   return data;
 }
 
-// Open the latest stored model or the model explicitly chosen in the result view.
+// Restore the full comparison snapshot independently of the server's job memory.
+async function restoreSavedActual(work, view) {
+  const response = await fetch("/api/saved-actual/" + encodeURIComponent(work),{cache:"no-store"});
+  if (response.status === 404) return;
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "저장된 실측 조회 실패");
+  if (view !== activeView) return;
+  actualResult = {...result,name:"저장된 실측 결과",saved:true};
+  byId("actual-work-order").value = work;
+  byId("actual-status").textContent = "저장된 실측 결과 불러오기 완료";
+  reviewSelections.clear();
+}
+
+// Open the operating prediction by default and restore the work's actual comparison.
 async function openSavedPrediction(work, model) {
   const view = ++activeView;
   actualFolderRequest++;
   const compatibleActual = actualResult?.work_order.toUpperCase() === work;
   const actualJob = recentWorkJobs().get(work)?.actual;
-  if (!compatibleActual) actualResult = null;
+  if (!compatibleActual) {
+    actualResult = null;
+    reviewSelections.clear();
+    byId("actual-work-order").value = work;
+    byId("actual-selection").textContent = byId("actual-status").textContent = byId("actual-upload-error").textContent = "";
+  }
   actualCompanionId = actualJob || "";
   activeJob = predictionJobId = "";
   predictionRun = actualSelection = actualProgress = null;
@@ -574,16 +592,17 @@ async function openSavedPrediction(work, model) {
   savedPrediction = {work, model:"", models:[], history:[]};
   source = work;
   rememberJobs();
-  window.location.hash = "#prediction";
   renderJobList();
-  render("저장된 예측 조회 중");
+  render("저장된 예측·실측 조회 중");
+  const actualLookup = compatibleActual ? Promise.resolve("") :
+    restoreSavedActual(work,view).then(() => "",error => error.message);
   try {
     const {models} = await savedPredictionRequest(work);
-    const selected = model || models[0];
-    if (!selected) throw new Error("저장된 예측 결과가 없습니다.");
-    const data = await savedPredictionRequest(work,selected);
+    const selected = model || (models.includes("run_5") ? "run_5" : models[0]);
+    const data = selected ? await savedPredictionRequest(work,selected) : {predictions:[],history:[]};
+    const actualError = await actualLookup;
     if (view !== activeView) return;
-    savedPrediction = {work,model:selected,models,history:data.history};
+    savedPrediction = {work,model:selected || "",models,history:data.history};
     programs = data.predictions.map(row => ({
       path:row.program_id,name:row.program_id.split("/").at(-1),
       process:row.program_id.split("/").slice(0,-1).join("/") || "미지정",
@@ -591,11 +610,16 @@ async function openSavedPrediction(work, model) {
       reason:row.error || "",uploaded:true,
     }));
     initialTotal = programs.reduce((sum,row) => sum + (row.seconds ?? 0),0);
-    source = work + " · " + selected;
-    render("저장된 예측 결과를 불러왔습니다.");
-    if (!compatibleActual && actualJob) void pollJob(actualJob);
+    source = selected ? work + " · " + selected : work;
+    if (!model) window.location.hash = actualResult ? "#comparison" : "#prediction";
+    render(actualError || (selected ? "저장된 예측 결과를 불러왔습니다." : "저장된 예측 결과가 없습니다."));
+    if (!actualResult && actualJob) void pollJob(actualJob);
   } catch (error) {
-    if (view === activeView) render(error.message);
+    await actualLookup;
+    if (view === activeView) {
+      if (actualResult && !model) window.location.hash = "#comparison";
+      render(error.message);
+    }
   }
 }
 
@@ -712,6 +736,7 @@ async function pollJob(id) {
     const data = await jobRequest("/" + id,{cache:"no-store"});
     if (!jobs[id]) return;
     jobs[id].state = data.state;
+    if (data.kind === "actual" && data.state === "done") savedWorkOrders.add(data.work_order.toUpperCase());
     if (data.kind === "prediction") jobs[id].failedCount = data.files.filter(row => row.state === "failed").length;
     if (data.kind === "prediction" && data.processed > 0) savedWorkOrders.add(data.work_order.toUpperCase());
     rememberJobs();
@@ -1361,10 +1386,13 @@ function getComparisonRows() {
   const inventory = new Set([...(actualResult?.nc_program_ids || []), ...actuals.keys(), ...reviews.keys()].map(comparisonKey));
   const matches = actualResult ? actualComparisonKeys(comparable,inventory) : [];
   const known = new Set(matches.filter(match => !match.ambiguous).map(match => match.key));
-  for (const target of actualResult?.targets || []) {
-    if (known.has(comparisonKey(target.program_id))) continue;
-    comparable.push({path:target.program_id,name:target.program_file,process:target.program_id.split("/").slice(0,-1).join("/"),seconds:null});
-    matches.push({key:comparisonKey(target.program_id),ambiguous:false});
+  for (const entry of [...(actualResult?.targets || []), ...(actualResult?.reviews || [])]) {
+    const key = comparisonKey(entry.program_id);
+    if (known.has(key)) continue;
+    const parts = entry.program_id.split("/");
+    comparable.push({path:entry.program_id,name:entry.program_file || parts.at(-1),process:parts.slice(0,-1).join("/"),seconds:null});
+    matches.push({key,ambiguous:false});
+    known.add(key);
   }
   return comparable.map((program,index) => {
     const match = matches[index];
@@ -1395,7 +1423,7 @@ function renderComparison() {
   for (const [key,value] of Object.entries(counts)) byId("compare-" + key).textContent = value + "개";
   const demo = !actualResult && isDemoWork();
   const badge = byId("comparison-badge");
-  badge.textContent = actualResult ? "업로드 실측 결과" : source === folders.saved ? "저장된 검증 결과" :
+  badge.textContent = actualResult ? (actualResult.saved ? "저장된 실측 결과" : "업로드 실측 결과") : source === folders.saved ? "저장된 검증 결과" :
     source === folders.example ? "시연용 가상 데이터" : "실측 연결 대기";
   badge.className = "badge " + (actualResult || source === folders.saved ? "good" : "pending");
   const actualRunning = uploadProgress?.kind === "actual" || ["queued","running"].includes(actualProgress?.state);
@@ -1406,14 +1434,17 @@ function renderComparison() {
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(byId("actual-work-order").value.trim());
   byId("actual-download").disabled = !actualResult;
   byId("compare-work").textContent = (actualResult ? "실측 작업번호 " + actualResult.work_order : source) + " · 프로그램 " + rows.length + "개";
-  byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개 · Model 2 " + (savedPrediction?.model || "run_5") + " 예측과 비교" :
+  const comparisonModel = savedPrediction ? savedPrediction.model : "run_5";
+  byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개" +
+    (comparisonModel ? " · Model 2 " + comparisonModel + " 예측과 비교" : " · 저장된 예측 없음") :
     source === folders.example ? "시연용 가상 예측·실측시간" :
     source === folders.saved ? "작업번호 단위 교차검증(Group K-fold) 예측값과 저장된 실측값" : "실측 데이터 연결 대기";
   byId("compare-totals").textContent = matched.length ? "비교 가능 " + matched.length + "개 기준 · 예측 합계 " +
     duration(matched.reduce((total,row) => total + row.seconds,0)) + " · 실측 합계 " +
     duration(matched.reduce((total,row) => total + row.actual,0)) : actualResult ? "비교 가능한 예측·실측 쌍 0개" : "";
   byId("compare-notice").textContent = actualResult
-    ? (actualResult.work_order.toUpperCase() !== localWorkOrder.toUpperCase()
+    ? (comparisonModel.startsWith("model_jobs_") ? "추가 학습 모델이 학습에 사용한 프로그램의 예측값입니다. 검증 성능은 추가 학습의 교차검증 결과에서 확인하세요." :
+      actualResult.work_order.toUpperCase() !== localWorkOrder.toUpperCase()
       ? "같은 작업번호로 NC 예측을 시작하면 실측과 연결됩니다. 실측 Target은 지금 다운로드할 수 있습니다."
       : "작업번호와 공정 경로·파일명이 일치하는 프로그램끼리 비교합니다.")
     : demo ? "비교 가능한 프로그램의 신규 학습 포함 여부를 선택할 수 있습니다." :
@@ -1549,7 +1580,7 @@ function renderTraining() {
     tbody.append(row);
   }
   const running = ["submitting","queued","running"].includes(trainingState?.state);
-  byId("training-start").disabled = demo || !selected || !actualResult?.jobId || running;
+  byId("training-start").disabled = demo || !selected || !(actualResult?.jobId || actualResult?.saved) || running;
   byId("training-download").disabled = demo || !selected;
   byId("training-progress").textContent = trainingState?.message || (selected ? "선택한 실측 후보를 학습에 추가할 수 있습니다." :
     "실측 비교에서 확정된 프로그램을 검토하세요.");
@@ -1564,7 +1595,8 @@ function showTrainingResult(section, result) {
   const details = element("dl");
   details.append(element("dt","모델 버전"),element("dd",result.version),
     element("dt","학습 데이터"),element("dd",result.rows + "행"));
-  for (const [label, value] of [["모델 저장 경로",result.output],["작업번호 학습 데이터 저장 경로",result.data_folder]]) {
+  for (const [label, value] of [["모델 저장 경로",result.output],["작업번호 학습 데이터 저장 경로",result.data_folder],
+    ["학습 프로그램 예측 저장 경로",result.prediction_folder]]) {
     if (!value) continue;
     const path = element("dd");
     path.style.overflowWrap = "anywhere";
@@ -1573,6 +1605,12 @@ function showTrainingResult(section, result) {
   }
   const actions = element("div",undefined,"controls");
   actions.append(...modelDownloads("candidates/" + result.version));
+  if (result.prediction_folder) {
+    const button = element("button","추가 학습 모델로 예측한 결과 보기");
+    button.type = "button";
+    button.onclick = () => { window.location.hash = "#prediction"; void openSavedPrediction(result.work_order,result.version); };
+    actions.append(button);
+  }
   const table = element("table"), head = element("thead"), heading = element("tr"), body = element("tbody");
   for (const name of ["공정 변수","교차검증","K","MAE (분)","WAPE (%)","MAE 변화 (분)","WAPE 변화 (%p)"]) {
     const cell = element("th",name);
@@ -1610,7 +1648,7 @@ async function startTraining() {
   renderTraining();
   try {
     const response = await fetch("/api/training",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({actual_job_id:actualResult.jobId,program_ids:ids,baseline_model:byId("training-baseline").value})});
+      body:JSON.stringify({actual_job_id:actualResult.jobId,work_order:actualResult.work_order,program_ids:ids,baseline_model:byId("training-baseline").value})});
     let data = await response.json();
     if (!response.ok) throw new Error(data.error || "학습 요청 실패");
     while (["queued","running"].includes(data.state)) {
@@ -1622,6 +1660,10 @@ async function startTraining() {
     if (data.state !== "done") throw new Error(data.error || "모델 학습 실패");
     const result = data.result;
     trainingState = {state:"done",message:"학습 완료",result};
+    if (result.work_order) {
+      savedWorkOrders.add(result.work_order);
+      renderJobList();
+    }
     await refreshTrainingModels();
   } catch (error) {
     trainingState = {state:"failed",message:error.message};
