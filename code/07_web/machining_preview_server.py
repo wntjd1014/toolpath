@@ -16,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from urllib.parse import quote, unquote
+from uuid import uuid4
 
 import numpy as np
 
@@ -49,6 +50,7 @@ from train_model2_linear_residual import predict_model
 from train_model import train_and_save
 from actual_runtime import ACTUAL_FILES, actual_paths, build_actual_target, find_actual_folders
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
+from prediction_history import IDENTIFIER, history_folder, latest_results, read_history, save_prediction, saved_models
 
 OPERATION_ROOT = Path(os.environ.get("TOOLPATH_OPERATION_ROOT") or WORK_ROOT / "toolpath_operation").expanduser().resolve()
 TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(OPERATION_ROOT)
@@ -455,6 +457,7 @@ def run_job(job, indices):
                     job.update(result=result, processed=1, succeeded=1)
             else:
                 cache = read_program_index(FEATURE_CACHE_PATH) if FEATURE_CACHE_PATH.exists() else {}
+                run_id = uuid4().hex
                 for index in indices:
                     row = job["files"][index]
                     started = time.time()
@@ -473,9 +476,13 @@ def run_job(job, indices):
                         reason = str(exc) if isinstance(exc, ValueError) else "NC 전처리 또는 모델 실행 오류. 서버 로그를 확인하세요."
                         if isinstance(exc, KeyError):
                             reason = f"모델 입력 항목 누락 ({exc})"
+                        save_prediction(TRAINING_ANALYSIS_ROOT, job["work_order"], MODEL_PATH.parent.name,
+                                        run_id, row["path"], None, reason)
                         with JOB_LOCK:
                             row.update(state="failed", reason=reason)
                     else:
+                        save_prediction(TRAINING_ANALYSIS_ROOT, job["work_order"], MODEL_PATH.parent.name,
+                                        run_id, row["path"], seconds, None)
                         with JOB_LOCK:
                             row.update(state="included", seconds=seconds, reason="")
                             job["succeeded"] += 1
@@ -507,6 +514,29 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Serve the preview page or report the model used for prediction."""
         route = self.path.partition("?")[0]
+        archive = re.fullmatch(rf"/api/saved-predictions(?:/({IDENTIFIER})(?:/({IDENTIFIER}))?)?", route)
+        if archive:
+            work, model = archive.groups()
+            try:
+                if model:
+                    folder = history_folder(TRAINING_ANALYSIS_ROOT, work, model)
+                    history = read_history(folder)
+                    result = {"predictions":latest_results(history), "history":list(reversed(history))}
+                elif work:
+                    result = {"models":saved_models(TRAINING_ANALYSIS_ROOT, work)}
+                else:
+                    base = TRAINING_ANALYSIS_ROOT / "work_orders"
+                    result = {"work_orders":sorted(path.name for path in base.glob("*")
+                                                   if re.fullmatch(IDENTIFIER, path.name)
+                                                   and path.resolve().is_relative_to(base.resolve())
+                                                   and saved_models(TRAINING_ANALYSIS_ROOT, path.name))}
+                self.send_json(200, result)
+            except FileNotFoundError:
+                self.send_json(404, {"error":"저장된 예측 결과가 없습니다."})
+            except (ValueError, OSError) as error:
+                self.log_error("Saved prediction lookup failed: %r", error)
+                self.send_json(500, {"error":"저장된 예측 결과를 읽지 못했습니다."})
+            return
         lookup_actual = re.fullmatch(r"/api/actual-folders/([A-Za-z0-9][A-Za-z0-9_-]{0,79})", route)
         if lookup_actual:
             try:

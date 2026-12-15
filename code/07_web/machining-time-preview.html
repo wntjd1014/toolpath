@@ -60,6 +60,17 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
       <div><h1>가공 시간 예측</h1><p class="subtitle">수치제어(NC) 프로그램별 예상 시간과 선택한 작업의 합계를 확인합니다.</p></div>
       <div class="comparison-actions"><a class="back-link" href="#comparison">실측 비교 보기</a><span class="badge pending" id="prediction-badge">시연용 가상 데이터</span></div>
     </header>
+    <section class="panel source" id="saved-prediction-panel" hidden>
+      <div class="controls">
+        <button type="button" id="open-saved-predictions">저장된 예측 보기</button>
+        <label id="saved-model-label" for="saved-model" hidden>조회 모델 버전</label>
+        <select id="saved-model" hidden></select>
+      </div>
+      <details id="saved-history" hidden><summary>예측 이력 <span id="saved-history-count"></span></summary>
+        <div class="scroll"><table><thead><tr><th scope="col">완료 시각</th><th scope="col">실행 ID</th><th scope="col">프로그램</th><th scope="col">상태</th><th scope="col">예측 시간</th><th scope="col">오류</th></tr></thead>
+          <tbody id="saved-history-rows"></tbody></table></div>
+      </details>
+    </section>
     <section class="panel source" aria-labelledby="source-title">
       <div class="topline" style="padding:0"><h2 id="source-title">작업 데이터</h2><span class="badge" id="prediction-connection"></span></div>
       <div class="source-row">
@@ -377,6 +388,7 @@ function isDemoWork() { return !programs.some(row => row.uploaded) && byId("work
 function loadSelectedWork() {
   if (submitting) return;
   activeView++;
+  savedPrediction = null;
   actualFolderRequest++;
   activeJob = predictionJobId = actualCompanionId = "";
   actualResult = actualSelection = actualProgress = null;
@@ -413,7 +425,7 @@ function loadSelectedWork() {
 function registerFiles(files, replace) {
   if (submitting || (!replace && predictionRun?.running)) return;
   const interruptedInitialUpload = jobs[predictionJobId]?.state === "uploading" && !programs.some(row => row.pendingAppend);
-  const newSelection = replace || interruptedInitialUpload || !programs.some(row => row.uploaded);
+  const newSelection = replace || Boolean(savedPrediction) || interruptedInitialUpload || !programs.some(row => row.uploaded);
   const incoming = [], seen = new Set(newSelection ? [] : programs.map(row => uniqueKey(row.path)));
   const unfinished = newSelection ? [] : programs.filter(row => row.needsUpload);
   const root = replace ? (files[0]?.webkitRelativePath || "").split("/")[0] : "";
@@ -446,6 +458,7 @@ function registerFiles(files, replace) {
       seconds:null, state:"pending", reason:"예측 시작 대기", uploaded:true, file});
   }
   if (incoming.length) {
+    savedPrediction = null;
     if (newSelection) {
       activeView++;
       activeJob = predictionJobId = actualCompanionId = "";
@@ -516,13 +529,103 @@ function recentWorkJobs() {
   return groups;
 }
 
+const savedWorkOrders = new Set();
+let savedPrediction = null;
+
+// Fetch the durable work list independently of browser session records.
+async function refreshSavedWorkOrders() {
+  try {
+    const data = await savedPredictionRequest();
+    for (const work of data.work_orders) savedWorkOrders.add(work);
+    renderJobList();
+  } catch (error) {
+    byId("notice").textContent = error.message;
+  }
+}
+
+// Request stored prediction results from the server.
+async function savedPredictionRequest(...parts) {
+  const suffix = parts.length ? "/" + parts.map(encodeURIComponent).join("/") : "";
+  const response = await fetch("/api/saved-predictions" + suffix,{cache:"no-store"});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "저장된 예측 조회 실패");
+  return data;
+}
+
+// Open the latest stored model or the model explicitly chosen in the result view.
+async function openSavedPrediction(work, model) {
+  const view = ++activeView;
+  actualFolderRequest++;
+  const compatibleActual = actualResult?.work_order.toUpperCase() === work;
+  const actualJob = recentWorkJobs().get(work)?.actual;
+  if (!compatibleActual) actualResult = null;
+  actualCompanionId = actualJob || "";
+  activeJob = predictionJobId = "";
+  predictionRun = actualSelection = actualProgress = null;
+  programs = [];
+  initialTotal = 0;
+  localWorkOrder = work;
+  byId("local-work-order").value = work;
+  savedPrediction = {work, model:"", models:[], history:[]};
+  source = work;
+  rememberJobs();
+  window.location.hash = "#prediction";
+  renderJobList();
+  render("저장된 예측 조회 중");
+  try {
+    const {models} = await savedPredictionRequest(work);
+    const selected = model || models[0];
+    if (!selected) throw new Error("저장된 예측 결과가 없습니다.");
+    const data = await savedPredictionRequest(work,selected);
+    if (view !== activeView) return;
+    savedPrediction = {work,model:selected,models,history:data.history};
+    programs = data.predictions.map(row => ({
+      path:row.program_id,name:row.program_id.split("/").at(-1),
+      process:row.program_id.split("/").slice(0,-1).join("/") || "미지정",
+      seconds:row.predicted_seconds,state:row.status === "succeeded" ? "included" : "failed",
+      reason:row.error || "",uploaded:true,
+    }));
+    initialTotal = programs.reduce((sum,row) => sum + (row.seconds ?? 0),0);
+    source = work + " · " + selected;
+    render("저장된 예측 결과를 불러왔습니다.");
+    if (!compatibleActual && actualJob) void pollJob(actualJob);
+  } catch (error) {
+    if (view === activeView) render(error.message);
+  }
+}
+
+// Render version selection and persisted per-program attempts.
+function renderSavedPrediction() {
+  const panel = byId("saved-prediction-panel"), select = byId("saved-model");
+  const work = savedPrediction?.work || localWorkOrder.toUpperCase();
+  const view = savedPrediction?.model ? savedPrediction : null;
+  panel.hidden = !savedPrediction && !(savedWorkOrders.has(work) && !predictionRun?.running &&
+    !submitting && !programs.some(row => row.file && row.state === "pending"));
+  byId("open-saved-predictions").hidden = Boolean(view);
+  byId("open-saved-predictions").onclick = () => openSavedPrediction(work);
+  select.hidden = byId("saved-model-label").hidden = byId("saved-history").hidden = !view;
+  if (!view) return;
+  select.replaceChildren(...view.models.map(version => new Option(version,version)));
+  select.value = view.model;
+  select.onchange = () => openSavedPrediction(work,select.value);
+  byId("saved-history-count").textContent = "(" + view.history.length + "건)";
+  byId("saved-history-rows").replaceChildren(...view.history.map(record => {
+    const row = element("tr");
+    row.append(...[new Date(record.finished_at).toLocaleString("ko-KR"),record.run_id,record.program_id,
+      record.status === "succeeded" ? "성공" : "실패",duration(record.predicted_seconds),record.error || "—"]
+      .map(value => element("td",value)));
+    return row;
+  }));
+}
+
 // Keep one option per work number while retaining the built-in examples.
 function renderJobList() {
   const select = byId("work-order");
-  const selected = jobs[activeJob]?.work.toUpperCase() ||
+  const selected = savedPrediction?.work || jobs[activeJob]?.work.toUpperCase() ||
     (programs.some(row => row.uploaded) || source === "새 작업" ? "" : select.value);
   const options = new Map([["","작업 선택"],["DEMO-070","DEMO-070 (시연)"],[comparisonSnapshot.work,comparisonSnapshot.work]]);
   for (const work of recentWorkJobs().keys()) options.set(work,work);
+  for (const work of savedWorkOrders) options.set(work,work);
   const placeholder = new Option(options.get(""),"");
   placeholder.disabled = true;
   options.delete("");
@@ -537,6 +640,12 @@ async function openSelectedWork() {
   const work = byId("work-order").value;
   if (submitting || !work) return;
   const runs = recentWorkJobs().get(work);
+  const prediction = jobs[runs?.prediction];
+  if (savedWorkOrders.has(work) && (!prediction || prediction.state === "failed" ||
+      (prediction.state === "done" && !prediction.failedCount))) {
+    await openSavedPrediction(work);
+    return;
+  }
   if (runs?.prediction || runs?.actual) {
     await openJob(runs.prediction || runs.actual);
     return;
@@ -599,11 +708,13 @@ async function pollJob(id) {
     if (!jobs[id]) return;
     jobs[id].state = data.state;
     if (data.kind === "prediction") jobs[id].failedCount = data.files.filter(row => row.state === "failed").length;
+    if (data.kind === "prediction" && data.processed > 0) savedWorkOrders.add(data.work_order.toUpperCase());
     rememberJobs();
     renderJobList();
     applyJob(data);
     if (["running","queued"].includes(data.state)) setTimeout(() => pollJob(id),1500);
   } catch (error) {
+    const work = jobs[id]?.work.toUpperCase();
     if (error.status === 404) {
       delete jobs[id];
       rememberJobs();
@@ -615,7 +726,11 @@ async function pollJob(id) {
       const message = error.status === 404 ? "서버가 재시작됐거나 작업 기록이 만료됐습니다. 원본을 다시 선택하세요." : error.message;
       byId("notice").textContent = message;
       byId("actual-status").textContent = message;
-      if (error.status === 404) { activeJob = ""; predictionRun = null; render(message); }
+      if (error.status === 404) {
+        activeJob = ""; predictionRun = null;
+        if (work && savedWorkOrders.has(work)) await openSavedPrediction(work);
+        else render(message);
+      }
     }
   } finally { polling.delete(id); }
 }
@@ -624,6 +739,7 @@ async function pollJob(id) {
 async function openJob(id) {
   if (submitting || !jobs[id]) return;
   const view = ++activeView;
+  savedPrediction = null;
   actualFolderRequest++;
   activeJob = id;
   renderJobList();
@@ -861,8 +977,9 @@ function render(message) {
   const hasUploads = uploads.length > 0;
   const running = Boolean(predictionRun?.running);
   const workInput = byId("local-work-order");
-  byId("prediction-run").hidden = !hasUploads;
-  if (hasUploads && !activeJob) byId("work-order").value = "";
+  byId("prediction-run").hidden = !hasUploads || Boolean(savedPrediction);
+  if (hasUploads && !activeJob && !savedPrediction) byId("work-order").value = "";
+  renderSavedPrediction();
   for (const id of ["folder-btn","file-btn","work-reload-btn","new-work-btn"]) byId(id).disabled = submitting;
   byId("file-btn").disabled = submitting || running;
   workInput.disabled = submitting || Boolean(predictionJobId);
@@ -873,13 +990,13 @@ function render(message) {
   byId("prediction-retry").disabled = submitting || running || !stats.failed || !predictionJobId ||
     uploads.some(row => row.pendingAppend);
   if (hasUploads) {
-    const size = uploads.reduce((total,row) => total + (row.file?.size ?? row.size),0);
+    const size = uploads.reduce((total,row) => total + (row.file?.size ?? row.size ?? 0),0);
     byId("selection-summary").textContent = (selectedFolder || "개별 파일 선택") + " · .H " + uploads.length +
       "개 · 공정 " + new Set(uploads.map(row => row.process)).size + "개 · " + (size / 1048576).toFixed(2) + " MiB";
   }
   renderPredictionProgress();
   const badge = byId("prediction-badge");
-  badge.textContent = hasUploads ? "신규 파일 예측" : saved ? "저장된 예측 결과" : example ? "시연용 가상 데이터" : "로컬 프로그램 목록";
+  badge.textContent = savedPrediction ? "저장된 예측 결과" : hasUploads ? "신규 파일 예측" : saved ? "저장된 예측 결과" : example ? "시연용 가상 데이터" : "로컬 프로그램 목록";
   badge.className = "badge " + (hasUploads && stats.failed ? "bad" : stats.pending ? "pending" : saved || hasUploads ? "good" : "pending");
   byId("prediction-connection").textContent = location.protocol === "file:" ? "사내 예측 주소에서 열어 주세요" : "예측 서버";
   const difference = stats.total - initialTotal;
@@ -898,7 +1015,7 @@ function render(message) {
   byId("failed").textContent = (saved && !hasUploads ? stats.unavailable : stats.failed) + "개";
   byId("waiting").textContent = stats.pending ? "예측 대기 " + stats.pending + "개 별도" :
     saved ? "원본 목록에만 존재" : "파일 확인 필요";
-  byId("steps").replaceChildren(...(hasUploads ? ["파일 등록 완료",
+  byId("steps").replaceChildren(...(savedPrediction ? [element("span","저장된 예측 · " + savedPrediction.model)] : hasUploads ? ["파일 등록 완료",
     running ? "Model 2 예측 처리 중" : stats.pending ? "작업번호 확인 및 시작 대기" :
     stats.failed ? "예측 처리 완료 · 실패 " + stats.failed + "개" : "Model 2 예측 완료"]
     .map(label => element("span",label)) : saved ? ["Group K-fold · 저장 결과", "Model 2 · 공정 변수 제외"]
@@ -1279,7 +1396,7 @@ function renderComparison() {
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(byId("actual-work-order").value.trim());
   byId("actual-download").disabled = !actualResult;
   byId("compare-work").textContent = (actualResult ? "실측 작업번호 " + actualResult.work_order : source) + " · 프로그램 " + rows.length + "개";
-  byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개 · Model 2 run_5 예측과 비교" :
+  byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개 · Model 2 " + (savedPrediction?.model || "run_5") + " 예측과 비교" :
     source === folders.example ? "시연용 가상 예측·실측시간" :
     source === folders.saved ? "작업번호 단위 교차검증(Group K-fold) 예측값과 저장된 실측값" : "실측 데이터 연결 대기";
   byId("compare-totals").textContent = matched.length ? "비교 가능 " + matched.length + "개 기준 · 예측 합계 " +
@@ -1350,7 +1467,7 @@ function downloadComparison() {
   const rows = getComparisonRows();
   const demo = !actualResult && isDemoWork();
   saveWorkbook([
-    [actualResult ? "실측 비교 · Model 2 run_5" : demo ? "실측 비교 · 시연용 가상 데이터" : "실측 비교 · Group K-fold 저장 결과"],
+    [actualResult ? "실측 비교 · Model 2 " + (savedPrediction?.model || "run_5") : demo ? "실측 비교 · 시연용 가상 데이터" : "실측 비교 · Group K-fold 저장 결과"],
     ["작업",actualResult ? actualResult.work_order : source],
     ["예측 기준",demo ? "run_seconds_total" : "run_minutes_total (초로 환산)"],
     ["차이","예측 − 실측"],["오차율 (%)","차이 ÷ 실측 × 100"],[],
@@ -1815,6 +1932,7 @@ renderJobList();
 byId("new-work-btn").onclick = () => {
   if (submitting) return;
   activeView++;
+  savedPrediction = null;
   actualFolderRequest++;
   activeJob = predictionJobId = actualCompanionId = "";
   selectedFolder = localWorkOrder = "";
@@ -1836,7 +1954,8 @@ let rememberedJob;
 try { rememberedJob = sessionStorage.getItem(jobStorageKey); } catch {}
 const resumeJob = rememberedJob && jobs[rememberedJob] ? rememberedJob :
   Object.keys(jobs).reverse().find(id => ["running","queued"].includes(jobs[id].state));
-if (resumeJob) openJob(resumeJob);
+const startupView = activeView;
+void refreshSavedWorkOrders().then(() => { if (resumeJob && activeView === startupView) void openJob(resumeJob); });
 for (const [id,job] of Object.entries(jobs)) if (id !== resumeJob && ["running","queued"].includes(job.state)) pollJob(id);
 setInterval(() => {
   if ((predictionRun?.running || uploadProgress?.kind === "prediction") && !byId("prediction").hidden) renderPredictionProgress();
