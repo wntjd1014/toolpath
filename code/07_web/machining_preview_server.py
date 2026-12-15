@@ -488,6 +488,54 @@ def load_actual_result(work):
     return json.loads(saved_actual_path(work).read_text(encoding="utf-8"))
 
 
+def training_history_folder(work):
+    """Resolve the work order's persistent training history."""
+    folder = history_folder(TRAINING_ANALYSIS_ROOT, work).parent
+    path = folder / "training_runs"
+    if not path.resolve().is_relative_to(folder.resolve()):
+        raise ValueError("학습 이력 저장 경로가 올바르지 않습니다.")
+    return path
+
+
+def save_training_status(job):
+    """Atomically publish the state needed to restore a training run."""
+    folder = training_history_folder(job["work_order"])
+    folder.mkdir(parents=True, exist_ok=True)
+    fields = ("id", "work_order", "state", "created", "started", "finished", "error", "model_id", "candidate_version")
+    record = {field: job.get(field) for field in fields}
+    with TemporaryDirectory(prefix=".run-", dir=folder) as temporary:
+        path = Path(temporary) / (job["id"] + ".json")
+        path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        path.replace(folder / path.name)
+
+
+def read_training_status(path, *, include_result=False):
+    """Restore a live, completed, or interrupted run from its saved ID."""
+    if path.resolve() != path:
+        raise ValueError("학습 이력 파일 경로가 올바르지 않습니다.")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    with JOB_LOCK:
+        job = JOBS.get(record["id"])
+        if job and job["kind"] == "training" and job["work_order"] == record["work_order"]:
+            record.update({key:job[key] for key in ("state", "started", "finished", "error")})
+    version = record.get("candidate_version")
+    needs_result = (include_result and record["state"] == "done") or (not job and record["state"] in {"queued", "running"})
+    if needs_result and version and re.fullmatch(IDENTIFIER, version):
+        folder = MODEL_REGISTRY_ROOT / "candidates" / version
+        try:
+            result = json.loads((folder / "training_result.json").read_text(encoding="utf-8"))
+            if result.get("run_id") == record["id"] and result.get("work_order") == record["work_order"]:
+                record["state"] = "done"
+                if include_result:
+                    record["result"] = result
+                return record
+        except FileNotFoundError:
+            pass
+    if record["state"] in {"queued", "running"} and not job:
+        record.update(state="interrupted", error="서버 재시작으로 학습이 중단됐습니다. 다시 실행할 수 있습니다.")
+    return record
+
+
 def train_job(job, targets, baseline, reference):
     """Fit a separate candidate on the saved targets plus selected reviewed rows."""
     analysis = TRAINING_ANALYSIS_ROOT
@@ -508,6 +556,9 @@ def train_job(job, targets, baseline, reference):
         work = job["work_order"].strip().upper()
         data_folder = history_folder(analysis, work).parent
         output = candidate_output(metadata)
+        with JOB_LOCK:
+            job["candidate_version"] = output.name
+            save_training_status(job)
         output.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix=".training-", dir=output.parent) as temporary:
             staged = Path(temporary) / output.name
@@ -515,15 +566,11 @@ def train_job(job, targets, baseline, reference):
             metrics = training.read_csv(staged / "metrics.csv")
             comparison = compare_validation(reference, metrics)
             registered_model(staged)
+            result = {"version":output.name, "output":str(output), "rows":len(metadata), "data_folder":str(data_folder),
+                      "work_order":work, "run_id":job["id"], "metrics":metrics, "comparison":comparison}
+            (staged / "training_result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            save_work_order_training_data(data_folder, work, metadata, actual, feed, matrices["with_process"])
             staged.rename(output)
-            try:
-                save_work_order_training_data(data_folder, work, metadata, actual, feed, matrices["with_process"])
-            except Exception:
-                output.rename(staged)
-                raise
-        result = {"version":output.name, "output":str(output), "rows":len(metadata), "data_folder":str(data_folder),
-                  "work_order":work,
-                  "metrics":metrics, "comparison":comparison}
         with JOB_LOCK:
             job.update(state="done", result=result, succeeded=1, processed=1)
     except Exception as exc:
@@ -534,6 +581,10 @@ def train_job(job, targets, baseline, reference):
         with JOB_LOCK:
             job.update(current="", finished=time.time(), updated=time.time())
             temp, job["temp"] = job["temp"], None
+            try:
+                save_training_status(job)
+            except (OSError, ValueError) as exc:
+                print(f"Training history write failed: {exc!r}", file=sys.stderr, flush=True)
         if temp:
             temp.cleanup()
 
@@ -656,6 +707,27 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Serve the preview page or report the model used for prediction."""
         route = self.path.partition("?")[0]
+        training_lookup = re.fullmatch(rf"/api/training-history(?:/({IDENTIFIER})/([a-f0-9]{{32}}))?", route)
+        if training_lookup:
+            work, run_id = training_lookup.groups()
+            try:
+                if work:
+                    payload = read_training_status(training_history_folder(work) / (run_id + ".json"), include_result=True)
+                else:
+                    base = (TRAINING_ANALYSIS_ROOT / "work_orders").resolve()
+                    runs = []
+                    for path in base.glob("*/training_runs/*.json"):
+                        if not re.fullmatch(r"[a-f0-9]{32}", path.stem) or not path.resolve().is_relative_to(base):
+                            continue
+                        runs.append(read_training_status(path))
+                    payload = {"runs": sorted(runs, key=lambda row: (row["created"], row["id"]), reverse=True)}
+                self.send_json(200, payload)
+            except FileNotFoundError:
+                self.send_json(404, {"error":"저장된 학습 실행을 찾을 수 없습니다."})
+            except (OSError, ValueError, KeyError) as exc:
+                self.log_error("Training history lookup failed: %r", exc)
+                self.send_json(500, {"error":"학습 이력을 읽지 못했습니다."})
+            return
         archive = re.fullmatch(rf"/api/saved-predictions(?:/({IDENTIFIER})(?:/({IDENTIFIER}))?)?", route)
         if archive:
             work, model = archive.groups()
@@ -908,11 +980,23 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 keys = {normalize_program_id(item) for item in ids}
                 if not keys.issubset(confirmed) or keys.intersection(existing):
                     raise ValueError("신규 확정 실측 프로그램만 선택하세요.")
-                job = create_job(work, "training", [])
+                work = work.upper()
+                if any(job["kind"] == "training" and job["work_order"] == work and job["state"] in {"queued", "running"}
+                       for job in JOBS.values()):
+                    self.send_json(409, {"error":"이 작업번호의 추가 학습이 이미 진행 중입니다."})
+                    return
+                job = create_job(work, "training", [], model_id=model_id)
                 if job is None:
                     self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다."})
                     return
-                job.update(state="queued", count=1)
+                job.update(state="queued", count=1, created=time.time())
+                try:
+                    save_training_status(job)
+                except (OSError, ValueError):
+                    JOBS.pop(job["id"])
+                    job["temp"].cleanup()
+                    self.send_json(500, {"error":"학습 실행 기록을 저장하지 못했습니다."})
+                    return
                 WORKER.submit(train_job, job, {(work.upper(), key): confirmed[key] for key in keys}, baseline, reference)
                 self.send_json(202, snapshot(job))
         except (ValueError, TypeError, KeyError) as exc:
