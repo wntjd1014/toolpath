@@ -57,7 +57,7 @@ CODE_ROOT = Path(__file__).resolve().parents[2]
 if str(CODE_ROOT) not in sys.path:
     sys.path.insert(0, str(CODE_ROOT))
 
-from common.paths import ANALYSIS_BASE_ROOT, get_model_paths, require_training_datasets  # noqa: E402
+from common.paths import ANALYSIS_BASE_ROOT, MODEL2_DATASET_PREFIX, get_model_paths, require_training_datasets  # noqa: E402
 
 
 DEFAULT_ANALYSIS_ROOT = ANALYSIS_BASE_ROOT
@@ -140,8 +140,7 @@ def discover_training_datasets(analysis_root):
 def work_order_from_dataset_path(path):
     """Extract the work-order name from a suffixed training filename."""
     stem = Path(path).stem
-    prefix = "model1_training_"
-    return stem[len(prefix):] if stem.startswith(prefix) else stem
+    return stem.removeprefix("model1_training_").removeprefix(MODEL2_DATASET_PREFIX)
 
 
 def load_training_datasets(paths, target_column):

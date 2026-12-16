@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import io
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import shutil
 import sys
 import time
 from functools import lru_cache
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,7 +29,7 @@ WORK_ROOT = Path(os.environ.get(
     "TOOLPATH_WORK_ROOT", Path(__file__).resolve().parents[2]
 )).expanduser().resolve()
 HTML_PATH = Path(__file__).with_name("machining-time-preview.html")
-MODEL_PATH = (WORK_ROOT / "analysis/model2/models/linear_residual_262/run_5"
+MODEL_PATH = (WORK_ROOT / "analysis/model2/run_5"
               / "linear_residual_extra_trees_with_process.pkl")
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 UPLOAD_LOCK = Lock()
@@ -321,9 +323,14 @@ def saved_training_features(analysis, reference, baseline):
     entries = reference_rows(reference)
     if baseline != {key: minutes for key, minutes, _ in entries}:
         return {}
-    sources = training.reviewed_model2_root(analysis) / "nc_engineered"
     jobs = sorted({work for work, _ in baseline})
-    files = [sources / f"model1_training_{work}.csv" for work in jobs]
+    project_datasets = training.reviewed_model2_root(WORK_ROOT / "analysis")
+    operation_datasets = training.reviewed_model2_root(analysis)
+    files = []
+    for work in jobs:
+        name = f"{training.MODEL2_DATASET_PREFIX}{work}.csv"
+        local_path = operation_datasets / name
+        files.append(local_path if local_path.is_file() else project_datasets / name)
     if not all(path.is_file() for path in files):
         return {}
     fields, rows = training.load_training_datasets(files, training.PIPELINE_TARGET)
@@ -486,6 +493,66 @@ def save_actual_result(result):
 def load_actual_result(work):
     """Read the comparison data without depending on a running job."""
     return json.loads(saved_actual_path(work).read_text(encoding="utf-8"))
+
+
+TIME_INPUT_FIELDS = {
+    "operator_estimates": ("program_id", "minutes", "updated_at"),
+    "manual_actuals": ("program_id", "minutes", "reason", "input_source", "status", "selected_source", "updated_at"),
+}
+
+
+def time_input_path(work, kind):
+    """Resolve a work order's time entry file."""
+    root = saved_actual_path(work).parent
+    path = root / f"{kind}.csv"
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ValueError("시간 입력 저장 경로가 올바르지 않습니다.")
+    return path
+
+
+def time_input_rows(work, kind):
+    """Load the current time entries keyed by program ID."""
+    path = time_input_path(work, kind)
+    return {row["program_id"]: row for row in training.read_csv(path)} if path.is_file() else {}
+
+
+def actual_with_manual_entries(work, result, entries):
+    """Build the comparison and training targets from the selected actual times."""
+    if not entries and result is None:
+        return None
+    if result is None:
+        try:
+            existing = [key[1] for key, _, _ in reference_rows(MODEL_PATH.with_name("cv_predictions.csv"))
+                        if key[0] == work.upper()]
+        except (OSError, ValueError, KeyError, csv.Error):
+            existing = None
+        result = {"work_order": work.upper(), "targets": [], "reviews": [], "existing_training_ids": existing,
+                  "nc_program_ids": [], "filename": f"program_target_{work.upper()}.csv"}
+    result = dict(result)
+    targets = {normalize_program_id(row["program_id"]): {**row, "actual_source": "log"} for row in result["targets"]}
+    log_targets = list(targets.values())
+    for program, entry in entries.items():
+        if entry["status"] != "confirmed" or entry["selected_source"] != "manual":
+            continue
+        targets[program] = {"work_order": work.upper(), "program_id": program, "program_file": program.rsplit("/", 1)[-1],
+                            "run_minutes_total": float(entry["minutes"]), "actual_source": "manual"}
+    result.update(targets=list(targets.values()), log_targets=log_targets, manual_actuals=list(entries.values()))
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=(*TARGET_FIELDS, "actual_source"), extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(result["targets"])
+    result["csv"] = output.getvalue()
+    return result
+
+
+def work_time_inputs(work):
+    """Return saved estimates and the current effective actual comparison."""
+    try:
+        result = load_actual_result(work)
+    except FileNotFoundError:
+        result = None
+    return {"operator_estimates": list(time_input_rows(work, "operator_estimates").values()),
+            "actual": actual_with_manual_entries(work, result, time_input_rows(work, "manual_actuals"))}
 
 
 def training_history_folder(work):
@@ -707,6 +774,16 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Serve the preview page or report the model used for prediction."""
         route = self.path.partition("?")[0]
+        time_lookup = re.fullmatch(rf"/api/time-inputs/({IDENTIFIER})", route)
+        if time_lookup:
+            try:
+                with JOB_LOCK:
+                    result = work_time_inputs(time_lookup[1])
+                self.send_json(200, result)
+            except (OSError, ValueError, KeyError, csv.Error) as error:
+                self.log_error("Time input lookup failed: %r", error)
+                self.send_json(500, {"error": "저장된 시간 입력을 읽지 못했습니다."})
+            return
         training_lookup = re.fullmatch(rf"/api/training-history(?:/({IDENTIFIER})/([a-f0-9]{{32}}))?", route)
         if training_lookup:
             work, run_id = training_lookup.groups()
@@ -747,7 +824,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
                         if saved_models(TRAINING_ANALYSIS_ROOT, path.name):
                             prediction_work_orders.append(path.name)
                             work_orders.append(path.name)
-                        elif saved_actual_path(path.name).is_file():
+                        elif saved_actual_path(path.name).is_file() or any(
+                            time_input_path(path.name, kind).is_file() for kind in TIME_INPUT_FIELDS
+                        ):
                             work_orders.append(path.name)
                     result = {"work_orders":work_orders, "prediction_work_orders":prediction_work_orders}
                 self.send_json(200, result)
@@ -852,6 +931,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         """Read an NC file body and return the Model 2 prediction as JSON."""
         route = self.path.partition("?")[0]
+        time_update = re.fullmatch(rf"/api/time-inputs/({IDENTIFIER})", route)
+        if time_update:
+            self.save_time_input(time_update[1])
+            return
         if route == "/api/work-order":
             self.identify_work_order()
             return
@@ -940,6 +1023,58 @@ class PreviewHandler(BaseHTTPRequestHandler):
             return
         self.send_json(200, {"work_order": work, "paths": paths})
 
+    def save_time_input(self, work):
+        """Validate and save one estimate or actual time."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 8192:
+                raise ValueError("시간 입력 요청 크기가 올바르지 않습니다.")
+            self.connection.settimeout(15)
+            data = json.loads(self.rfile.read(length))
+            kind = data["kind"]
+            fields = TIME_INPUT_FIELDS[kind]
+            program = normalize_program_id(nc_path(quote(data["program_id"])).as_posix())
+            minutes = to_float(data["minutes"])
+            if minutes is None or minutes <= 0 or not math.isfinite(minutes * 60):
+                raise ValueError("시간은 0보다 큰 분 단위 숫자로 입력하세요.")
+            entry = {"program_id": program, "minutes": minutes, "updated_at": datetime.now(timezone.utc).isoformat()}
+            with JOB_LOCK:
+                if kind == "manual_actuals":
+                    reason = data["reason"].strip()
+                    input_source = data["input_source"].strip()
+                    selection = data["selection"]
+                    if not reason or not input_source or len(reason) > 500 or len(input_source) > 200:
+                        raise ValueError("시간의 출처와 입력 사유를 확인하세요.")
+                    if selection not in {"draft", "manual", "log"}:
+                        raise ValueError("실측 확정 상태를 확인하세요.")
+                    if selection == "log":
+                        try:
+                            logged = load_actual_result(work)["targets"]
+                        except FileNotFoundError:
+                            logged = []
+                        if not any(normalize_program_id(row["program_id"]) == program for row in logged):
+                            raise ValueError("이 프로그램에 확정할 로그 실측이 없습니다.")
+                    entry.update(reason=reason, input_source=input_source,
+                                 status="draft" if selection == "draft" else "confirmed",
+                                 selected_source="" if selection == "draft" else selection)
+                path = time_input_path(work, kind)
+                rows = time_input_rows(work, kind)
+                rows[program] = entry
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with TemporaryDirectory(prefix=".time-input-", dir=path.parent) as temporary:
+                    staged = Path(temporary) / path.name
+                    training.write_csv(staged, fields, rows.values())
+                    staged.replace(path)
+                result = work_time_inputs(work)
+            self.send_json(200, result)
+        except (KeyError, TypeError, AttributeError, ValueError) as error:
+            self.send_json(400, {"error": str(error)})
+        except TimeoutError:
+            self.send_json(408, {"error": "시간 입력 전송 시간이 초과됐습니다."})
+        except (OSError, csv.Error) as error:
+            self.log_error("Time input save failed: %r", error)
+            self.send_json(500, {"error": "시간 입력을 저장하지 못했습니다."})
+
     def start_training(self):
         """Queue training from server-confirmed targets chosen in the comparison session."""
         try:
@@ -965,14 +1100,18 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 raise ValueError("학습 후보를 선택하세요.")
             with JOB_LOCK:
                 actual = JOBS.get(data.get("actual_job_id"))
+                work = data.get("work_order", "")
+                live_result = None
                 if actual and actual["kind"] == "actual" and actual["state"] == "done":
-                    result = actual["result"]
-                else:
-                    work = data.get("work_order", "")
-                    try:
-                        result = load_actual_result(work)
-                    except FileNotFoundError:
-                        raise ValueError("완료된 실측 전처리 결과를 먼저 불러오세요.") from None
+                    work = actual["work_order"]
+                    live_result = actual["result"]
+                try:
+                    result = load_actual_result(work)
+                except FileNotFoundError:
+                    result = live_result
+                result = actual_with_manual_entries(work, result, time_input_rows(work, "manual_actuals"))
+                if not result or not result["targets"]:
+                    raise ValueError("확정된 실측 결과를 먼저 불러오세요.")
                 work = result["work_order"]
                 existing = {program for job, program in baseline if job == work.upper()}
                 confirmed = {normalize_program_id(row["program_id"]): float(row["run_minutes_total"])

@@ -1,4 +1,4 @@
-r"""작업번호 단위 교차검증으로 예상 주축 회전수의 가동시간 예측 효과를 비교한다.
+r"""예상 주축 회전수가 있는 프로그램만 골라 가동시간 예측 효과를 비교한다.
 
 python -B "D:\toolpath\code\04_analysis\compare_model2_spindle_revolutions.py"
 --heat-report와 --output으로 입력 JSON과 결과 JSON 경로를 바꿀 수 있다.
@@ -44,9 +44,9 @@ def read_spindle_features(path):
 
 
 def load_comparison_inputs(analysis_root, heat_report):
-    """현재 Model 2 입력과 예상 회전수를 동일한 프로그램 순서로 정렬한다."""
+    """전체 데이터의 특성 구조를 읽고 예상 회전수가 있는 행의 위치를 반환한다."""
     root = training.reviewed_model2_root(analysis_root)
-    datasets = training.require_training_datasets(sorted((root / "nc_engineered").glob("model1_training_*.csv")))
+    datasets = training.require_training_datasets(sorted(root.glob(f"{training.MODEL2_DATASET_PREFIX}*.csv")))
     fields, rows = training.load_training_datasets(datasets, training.PIPELINE_TARGET)
     keys = [(row["_work_order"].upper(), training.normalize_program_id(row["program_id"])) for row in rows]
     spindle = read_spindle_features(heat_report)
@@ -71,9 +71,15 @@ def load_comparison_inputs(analysis_root, heat_report):
                     rel_tol=1e-8, abs_tol=1e-6,
                 )):
             raise ValueError(f"Spindle report, Model 2 input or feed cache disagree: {key}")
+    selected = [i for i, key in enumerate(keys) if spindle[key][REVOLUTIONS] is not None]
+    if len({keys[i][0] for i in selected}) < 2:
+        raise ValueError("Expected computed spindle estimates for at least two work orders")
     feed = [training.cached_feed_time_minutes(cache[key]) for key in keys]
-    inputs = training.prepare_training_inputs(fields, rows, analysis_root, datasets, cache_path, feed_minutes=feed)
-    return inputs, [spindle[key][REVOLUTIONS] for key in keys]
+    # 전체 입력에서 특성 이름을 확정해 선택된 행에서 전부 비어 있는 특성도 유지한다.
+    inputs = training.prepare_training_inputs(
+        fields, rows, analysis_root, datasets, cache_path, feed_minutes=feed,
+    )
+    return inputs, selected, [spindle[keys[i]][REVOLUTIONS] for i in selected]
 
 
 def compare_scores(baseline, augmented):
@@ -84,13 +90,21 @@ def compare_scores(baseline, augmented):
 
 def compare(analysis_root, heat_report):
     """같은 검증 분할에서 변수를 하나 추가한 Model 2의 성능을 비교한다."""
-    (config, metadata, actual, feed, rapid, splits, matrices), spindle = load_comparison_inputs(
-        analysis_root, heat_report,
+    inputs, selected, spindle = load_comparison_inputs(analysis_root, heat_report)
+    config, metadata, actual, feed, rapid, _, matrices = inputs
+    excluded_count = len(actual) - len(selected)
+    features, full_matrix = matrices["without_process"]
+    matrix = [full_matrix[i] for i in selected]
+    metadata = [{**metadata[i], "work_order": metadata[i]["work_order"].strip().upper()}
+                for i in selected]
+    actual, feed, rapid = actual[selected], feed[selected], rapid[selected]
+    folds = training.make_validation_folds(
+        metadata, training.PIPELINE_FOLDS, config["seed"], "group-kfold",
     )
-    if "group-kfold" not in splits or not any(value is not None for value in spindle):
-        raise ValueError("Expected at least two work orders and observed spindle estimates")
-    splits = {"group-kfold": splits["group-kfold"]}
-    features, matrix = matrices["without_process"]
+    splits = {"group-kfold": folds}
+    config = {**config, "rows": len(actual), "cv_mode": "group-kfold", "folds": len(folds),
+              "validation_folds": {"group-kfold": len(folds)}}
+    print(f"rows={len(actual)} excluded_missing_spindle_rows={excluded_count}", flush=True)
     extended = [[*row, value] for row, value in zip(matrix, spindle, strict=True)]
     results = []
     for name, columns, values in (
@@ -126,7 +140,8 @@ def compare(analysis_root, heat_report):
     return {
         "settings": config, "source_heat_report": str(heat_report),
         "feature": REVOLUTIONS, "validation": "group-kfold", "process_mode": "without_process",
-        "missing_spindle_rows": sum(value is None for value in spindle),
+        "missing_spindle_rows": 0,
+        "excluded_missing_spindle_rows": excluded_count,
         "overall": compare_scores(base_score, new_score),
         "by_work_order": per_order, "predictions": rows,
     }
@@ -137,7 +152,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--heat-report", type=Path, default=DOWNLOADS / "spindle_heat_r2.json")
     parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT)
-    parser.add_argument("--output", type=Path, default=DOWNLOADS / "model2_spindle_comparison.json")
+    parser.add_argument("--output", type=Path, default=DOWNLOADS / "model2_spindle_comparison_complete_cases.json")
     args = parser.parse_args()
     if args.output.suffix.lower() != ".json" or args.output.exists():
         parser.error(f"Specify a new JSON output path: {args.output}")

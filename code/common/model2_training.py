@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from common.paths import ANALYSIS_DIR_NAME, WORK_ROOT, get_model_paths, require_training_datasets
+from common.paths import ANALYSIS_DIR_NAME, MODEL2_DATASET_PREFIX, WORK_ROOT, get_model_paths, require_training_datasets
 from common.program_ids import normalize_program_id
 
 MODEL1_CODE = Path(__file__).resolve().parents[1] / "05_model" / "model1"
@@ -30,7 +30,6 @@ REFERENCE_VARIANT = "reduced_feed_time"
 VALIDATION_MODES = ("kfold", "group-kfold")
 RAPID_DISTANCE_SCALE_MM = 100_000.0
 LINEAR_MODEL_NAME = "linear_residual_extra_trees"
-LINEAR_RUN_FOLDER = "linear_residual_262"
 PIPELINE_TARGET = "run_minutes_total"
 PIPELINE_FOLDS = 5
 PIPELINE_SEED = 42
@@ -66,12 +65,12 @@ def models_root_for(work_root):
 
 def linear_run_root_for(work_root: Path) -> Path:
     """Return the main Model 2 folder for numbered linear-residual runs."""
-    return get_model_paths(work_root / ANALYSIS_DIR_NAME, "model2").models_root / LINEAR_RUN_FOLDER
+    return get_model_paths(work_root / ANALYSIS_DIR_NAME, "model2").root
 
 
 def reviewed_model2_root(analysis_root: Path) -> Path:
     """Return the Model 2 inputs separated from the archived comparison datasets."""
-    return get_model_paths(analysis_root, "model2").datasets_root / "reviewed_nc"
+    return get_model_paths(analysis_root, "model2").datasets_root
 
 
 MODELS_ROOT = models_root_for(WORK_ROOT)
@@ -211,7 +210,9 @@ def load_pipeline_feed_times(analysis_root, cache_path, keys, block_counts, feed
 def load_pipeline_inputs(datasets, analysis_root):
     """Build current Model 2 inputs and both row- and work-order-based folds."""
     analysis_root = Path(analysis_root).resolve()
-    datasets = require_training_datasets(datasets)
+    datasets = require_training_datasets(
+        datasets if datasets is not None else sorted(reviewed_model2_root(analysis_root).glob(f"{MODEL2_DATASET_PREFIX}*.csv"))
+    )
     fields, rows = load_training_datasets(datasets, PIPELINE_TARGET)
     cache_path = reviewed_model2_root(analysis_root) / "feed_time_features.csv"
     return prepare_training_inputs(fields, rows, analysis_root, datasets, cache_path)

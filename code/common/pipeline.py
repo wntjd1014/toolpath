@@ -209,7 +209,7 @@ def main():
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--reference-cv", type=Path, help="Existing cv_predictions.csv for run reproduction")
     parser.add_argument("--reference-datasets", type=Path, nargs="+", help="Original training CSVs in run order")
-    parser.add_argument("--output", type=Path, required=True, help="New model run directory")
+    parser.add_argument("--output", type=Path, help="New model run directory. Defaults to analysis/model2/run_N.")
     args = parser.parse_args()
     work_orders = [job.strip().upper() for job in args.work_orders]
     if len(set(work_orders)) != len(work_orders) or any(
@@ -221,11 +221,11 @@ def main():
     analysis_root, cache_path = training_paths(
         work_root, args.analysis_root.resolve() if args.analysis_root else None, args.cache.resolve() if args.cache else None,
     )
-    output = args.output.resolve()
+    output = args.output.resolve() if args.output else None
     reference = args.reference_cv.resolve() if args.reference_cv else None
     if bool(reference) != bool(args.reference_datasets):
         parser.error("--reference-cv and --reference-datasets must be supplied together")
-    if output.exists():
+    if output is not None and output.exists():
         parser.error(f"--output already exists: {output}")
     if cache_path.suffix.casefold() != ".csv":
         parser.error("--cache must be a CSV path")

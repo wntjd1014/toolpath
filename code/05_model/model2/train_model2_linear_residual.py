@@ -151,7 +151,7 @@ def write_performance_report(output, models, scores, work_orders, config):
     report = {
         "metadata": {
             "model_name": "Model 2",
-            "model_version": f"{training.LINEAR_RUN_FOLDER}/{output.name}",
+            "model_version": output.name,
             "algorithm": MODEL_NAME,
             "scikit_learn_version": sklearn_version,
             "prediction_unit": "work_order × program_id",
@@ -223,7 +223,7 @@ def main():
     """검증을 실행하고 전체 학습 모델과 지표·예측 CSV를 지정 폴더에 저장한다."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_BASE_ROOT, help="현재 NC 파싱 결과가 있는 analysis 폴더")
-    parser.add_argument("--datasets", type=Path, nargs="+", required=True, help="Model 2 학습용 CSV 경로 목록")
+    parser.add_argument("--datasets", type=Path, nargs="+", help="Model 2 학습용 CSV 경로 목록. 생략 시 model2/datasets에서 검색")
     parser.add_argument("--output", type=Path, help="새 결과 폴더 경로. 생략 시 run_N 아래 저장")
     args = parser.parse_args()
     output = args.output.resolve() if args.output else None
@@ -245,8 +245,8 @@ def main():
         print(f"검증 완료 {mode}", flush=True)
 
     if output is None:
-        models_root = get_model_paths(Path(config["analysis_root"]), "model2").models_root
-        output = create_run_dir(models_root / training.LINEAR_RUN_FOLDER, "run")
+        models_root = get_model_paths(Path(config["analysis_root"]), "model2").root
+        output = create_run_dir(models_root, "run")
     else:
         output.mkdir(parents=True, exist_ok=False)
     training.write_csv(output / "metrics.csv", list(scores[0]), scores)

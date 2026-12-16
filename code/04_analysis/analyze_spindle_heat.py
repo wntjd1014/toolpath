@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.model2_training import parsed_block_sources, read_csv, reviewed_model2_root
+from common.model2_training import MODEL2_DATASET_PREFIX, parsed_block_sources, read_csv, reviewed_model2_root
 from common.paths import WORK_ROOT, get_dataset_paths
 from common.program_ids import normalize_program_id
 
@@ -30,8 +30,8 @@ START_CODES = {3, 4, 13, 14}
 STOP_CODES = {2, 5, 30}
 
 
-def estimate_spindle_revolutions(blocks: Path) -> dict:
-    """양수 이송속도가 적용되는 주축 가동 XYZ 블록의 예상 회전수를 합산한다."""
+def estimate_spindle_revolutions(blocks: Path, *, high_rpm: float | None = None) -> dict:
+    """주축 가동 이송 블록의 예상 회전수와 요청 시 고속 이송시간을 합산한다."""
     events = read_csv(blocks.with_name(blocks.name.removesuffix("_blocks.csv") + "_events.csv"))
     switches = sorted(
         (int(row["line_no"]), float(row["m_code"]) in START_CODES)
@@ -40,7 +40,7 @@ def estimate_spindle_revolutions(blocks: Path) -> dict:
     )
     switch_lines = np.array([line for line, _ in switches])
     states = np.array([-1, *(int(on) for _, on in switches)])
-    total_time = known_time = unknown_time = stopped_time = revolutions = 0.0
+    total_time = known_time = unknown_time = stopped_time = revolutions = high_time = 0.0
     fields = ["line_no", "move_distance", "move_distance_status", "feed_rate_effective",
               "spindle_speed_effective"]
     for chunk in pd.read_csv(blocks, usecols=fields, dtype=str, chunksize=150_000):
@@ -57,8 +57,10 @@ def estimate_spindle_revolutions(blocks: Path) -> dict:
         unknown_time += float(minutes[(state != 0) & ~known].sum())
         stopped_time += float(minutes[state == 0].sum())
         revolutions += float((minutes[known] * rpm[known]).sum())
+        if high_rpm is not None:
+            high_time += float(minutes[known & (rpm >= high_rpm)].sum())
     # shortcut: M-code는 같은 블록부터 적용하며, 서브프로그램 전개 및 설비별 전용 M-code는 후속 검증 대상이다.
-    return {
+    result = {
         REVOLUTIONS: revolutions if known_time else None,
         "program_feed_time_minutes": total_time,
         "spindle_feed_minutes_with_rpm": known_time,
@@ -66,6 +68,9 @@ def estimate_spindle_revolutions(blocks: Path) -> dict:
         "spindle_feed_minutes_stopped": stopped_time,
         "spindle_feed_time_coverage": (known_time + stopped_time) / total_time if total_time else None,
     }
+    if high_rpm is not None:
+        result["high_spindle_feed_minutes"] = high_time if known_time else None
+    return result
 
 
 def controller_path(series: pd.Series) -> pd.Series:
@@ -180,7 +185,7 @@ def summarize_relationship(programs: list, executions: list) -> list:
 def analyze_work_order(work_order: str, program_id: str | None, edge_seconds: int) -> dict:
     """Model 2 학습 프로그램에 대해 NC 예상 회전수와 온도 진단을 계산한다."""
     paths = get_dataset_paths(work_order)
-    dataset = reviewed_model2_root(paths.analysis_base_root) / "nc_engineered" / f"model1_training_{work_order}.csv"
+    dataset = reviewed_model2_root(paths.analysis_base_root) / f"{MODEL2_DATASET_PREFIX}{work_order}.csv"
     sources = parsed_block_sources(paths.analysis_base_root, [work_order])
     ids = [normalize_program_id(row["program_id"]) for row in read_csv(dataset)]
     if len(set(ids)) != len(ids) or "" in ids:
@@ -224,8 +229,8 @@ def main() -> None:
         parser.error(f"Output already exists. Set a new --output: {args.output}")
     if args.all:
         paths = get_dataset_paths("unused", work_root=WORK_ROOT)
-        datasets = reviewed_model2_root(paths.analysis_base_root) / "nc_engineered"
-        orders = sorted(p.stem.removeprefix("model1_training_") for p in datasets.glob("model1_training_*.csv"))
+        datasets = reviewed_model2_root(paths.analysis_base_root)
+        orders = sorted(p.stem.removeprefix(MODEL2_DATASET_PREFIX) for p in datasets.glob(f"{MODEL2_DATASET_PREFIX}*.csv"))
     else:
         orders = [args.work_order.strip().upper()]
     if not orders:

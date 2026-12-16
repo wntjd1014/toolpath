@@ -1161,7 +1161,7 @@ class PipelinePathTests(unittest.TestCase):
             self.assertEqual(stage.script, root / "code/05_model/model2/train_model2_linear_residual.py")
             self.assertEqual(
                 stage.outputs,
-                [root / ANALYSIS_DIR_NAME / "model2/models/linear_residual_262/run_N"],
+                [root / ANALYSIS_DIR_NAME / "model2/run_N"],
             )
             self.assertIn(Path("linear_residual_extra_trees_without_process.pkl"), stage.output_members)
             self.assertIn(Path("model2_performance_metrics.json"), stage.output_members)

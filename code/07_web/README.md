@@ -6,7 +6,7 @@
 python3 -B code/07_web/machining_preview_server.py --port 8002
 ```
 
-웹 코드와 운영 모델은 프로젝트 루트에서 읽습니다. 기본 운영 데이터 루트는 프로젝트 아래 `toolpath_operation`이며, 다른 곳에 둘 때는 `TOOLPATH_OPERATION_ROOT`를 지정합니다. 원본 NC와 실측 로그는 운영 루트의 `data`에, 학습 특성과 결과는 `analysis`에 둡니다. 기존 학습 데이터는 `analysis/work_orders/<작업번호>/training_data.csv`를 우선 읽습니다. 예측 운영 모델은 프로젝트의 `analysis/model2/models/linear_residual_262/run_5/linear_residual_extra_trees_with_process.pkl`입니다.
+웹 코드와 운영 모델은 프로젝트 루트에서 읽습니다. 기본 운영 데이터 루트는 프로젝트 아래 `toolpath_operation`이며, 다른 곳에 둘 때는 `TOOLPATH_OPERATION_ROOT`를 지정합니다. 원본 NC와 실측 로그는 운영 루트의 `data`에, 학습 특성과 결과는 `analysis`에 둡니다. 기존 학습 데이터는 운영 루트의 `analysis/work_orders/<작업번호>/training_data.csv`를 우선 읽고, 프로젝트의 `analysis/model2/datasets/model2_training_<작업번호>.csv`로 기준 모델의 학습 특성을 복원할 수 있습니다. 예측 운영 모델은 프로젝트의 `analysis/model2/run_5/linear_residual_extra_trees_with_process.pkl`입니다.
 
 ## 가공 시간 예측 화면
 

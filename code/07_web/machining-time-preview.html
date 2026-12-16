@@ -124,7 +124,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
         <select id="order" aria-label="정렬"><option value="original">기본 순서</option><option value="desc">예상 시간 긴 순</option><option value="asc">예상 시간 짧은 순</option></select>
       </div><span class="support">다운로드는 현재 합계에 포함된 프로그램 기준</span></div>
       <div class="scroll" role="region" tabindex="0" aria-label="프로그램별 예상 시간 표">
-        <table><thead><tr><th scope="col">공정</th><th scope="col">프로그램</th><th scope="col" class="num">예상 가동시간</th><th scope="col">처리 상태</th><th scope="col">관리</th></tr></thead><tbody id="rows"></tbody></table>
+        <table><thead><tr><th scope="col">공정</th><th scope="col">프로그램</th><th scope="col" class="num">예상 가동시간</th><th scope="col">작업자 예상</th><th scope="col">처리 상태</th><th scope="col">관리</th></tr></thead><tbody id="rows"></tbody></table>
       </div>
       <p class="status" id="notice" role="status"></p>
     </section>
@@ -202,7 +202,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
         <span class="support">차이 = 예측 − 실측 · 오차율 = 차이 ÷ 실측 × 100</span>
       </div>
       <div class="scroll" role="region" tabindex="0" aria-label="예측·실측 비교표">
-        <table class="comparison-table"><thead><tr><th scope="col">공정</th><th scope="col">프로그램</th><th scope="col" class="num">예측</th><th scope="col" class="num">실측</th><th scope="col" class="num">차이</th><th scope="col" class="num">오차율 (%)</th><th scope="col">비교 상태</th><th scope="col">학습 포함</th></tr></thead><tbody id="compare-rows"></tbody></table>
+        <table class="comparison-table"><thead><tr><th scope="col">공정</th><th scope="col">프로그램</th><th scope="col" class="num">모델 예측</th><th scope="col" class="num">작업자 예상</th><th scope="col" class="num">확정 실측</th><th scope="col" class="num">차이</th><th scope="col" class="num">오차율 (%)</th><th scope="col">비교 상태</th><th scope="col">학습 포함</th></tr></thead><tbody id="compare-rows"></tbody></table>
       </div>
       <p class="status" id="compare-notice" role="status">비교가 가능한 프로그램의 학습 포함 여부를 선택할 수 있습니다.</p>
     </section>
@@ -309,6 +309,21 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
   </main>
 </div>
 <section id="print-report"></section>
+<dialog id="time-entry-dialog" aria-labelledby="time-entry-title">
+  <form id="time-entry-form">
+    <h2 id="time-entry-title"></h2>
+    <p id="time-entry-program" class="support"></p>
+    <p><label for="time-entry-minutes">시간 (분)</label> <input id="time-entry-minutes" type="number" min="0.000001" step="any" required></p>
+    <div id="manual-entry-fields">
+      <p><label for="time-entry-source">출처</label> <input id="time-entry-source" maxlength="200" placeholder="예: 작업일보"></p>
+      <p><label for="time-entry-reason">입력 사유</label> <input id="time-entry-reason" maxlength="500"></p>
+      <p><label for="time-entry-selection">실측 확정</label>
+        <select id="time-entry-selection"><option value="draft">임시 저장</option><option value="manual">수동값 확정</option><option value="log">로그값 확정</option></select></p>
+    </div>
+    <p id="time-entry-error" role="alert"></p>
+    <div class="controls"><button id="time-entry-save" class="primary" type="submit">저장</button><button id="time-entry-cancel" type="button">취소</button></div>
+  </form>
+</dialog>
 <script id="comparison-data" type="application/json">{"work":"26M2270D_F03","ncCount":101,"modes":{"kfold":{"count":92,"actual":17425.1502,"predicted":17310.59661074131,"mae":8.567747307533821,"wape":4.523534909289399},"group-kfold":{"count":92,"actual":17425.1502,"predicted":17508.041947705904,"mae":11.753708547290973,"wape":6.205634809109246}},"metrics":{"kfold":{"wape":5.807812294080272,"mae":12.593686845652325,"folds":5,"workCount":4,"count":262},"group-kfold":{"wape":9.892757876023058,"mae":21.45150160198567,"folds":4,"workCount":4,"count":262}},"programs":[["SR2.H","16R2",463.9,465.03359724,435.35682521],["SR3.H","16R2",487.1167,460.99049608,437.4016293],["SR4.H","16R2",218.9,207.04527029,208.41052716],["SR5.H","16R2",224.7167,234.56629824,251.86446002],["SR6.H","16R2",215.35,230.63387548,256.16983113],["SS44.H","3축정삭",344.15,353.23219637,364.2193984],["SS46.H","3축정삭",356.3167,353.62983487,368.836641],["SS49.H","3축정삭",335.5833,291.12957624,311.67648055],["SS54.H","3축정삭",283.2833,342.01049831,325.84698457],["SS59.H","3축정삭",82.1167,71.01631872,72.61613222],["SS60.H","3축정삭",89.3167,78.83631151,85.01419717],["SS102.H","B+15 정삭",12.2833,11.63429091,12.35895735],["SS104.H","B+15 정삭",13.4167,16.27036125,21.73587428],["SS107.H","B+15 정삭",11.9167,12.51912804,14.03333298],["SS109.H","B+15 정삭",13.6,16.70558046,21.70183847],["SS62.H","B+15 정삭",226.3333,227.81890559,220.38243516],["SS64.H","B+15 정삭",228.9333,229.15623836,221.52679039],["SS79.H","B+15 정삭",40.9333,38.86480851,44.4112018],["SS81.H","B+15 정삭",41.55,37.84528656,43.09714454],["SS84.H","B+15 정삭",28.6,25.49209999,30.20556732],["SS85.H","B+15 정삭",25.0667,29.34727327,31.97588031],["A1.H","SB10",759.2667,781.14473639,765.25077851],["A3.H","SB10",317.1167,281.28627841,288.56387847],["A5.H","SB10",172.8667,182.73400915,188.98677155],["A6.H","SB10",169.3,176.8663798,187.64102413],["A46.H","TB2",253.8,284.86196146,288.64074312],["A48.H","TB2",278.3833,261.92543646,286.27749668],["A50.H","TB2",516.6167,529.66086727,533.94548453],["A53.H","TB2",507.35,517.77751479,521.49935938],["A56.H","TB2",59.65,60.9509816,61.32358113],["A57.H","TB2",59.8333,60.10666815,62.01068436],["A33.H","TB4",270.9333,265.92328161,260.49647086],["A35.H","TB4",267.7667,264.54392693,262.17797444],["A37.H","TB4",458.7667,461.67263471,439.23324712],["A43.H","TB4",35.6,39.86559995,48.27270231],["A44.H","TB4",42.2167,34.61536802,48.23581405],["A10.H","TB6",380.6667,379.26162669,380.1140999],["A12.H","TB6",558.8167,533.3940506,505.1237411],["A16.H","TB6",78.85,72.6129935,70.94718672],["A17.H","TB6",78.65,76.24319965,70.60832136],["A8.H","TB6",381.1667,383.08684462,383.81766879],["S11.H","그릴부 중정삭",259.2833,260.60827806,279.89622373],["S13.H","그릴부 중정삭",243.1333,248.74882696,263.03502092],["S15.H","그릴부 중정삭",262.0667,259.50387346,278.46866102],["S6.H","그릴부 중정삭",212.1833,207.34132993,193.87475795],["S8.H","그릴부 중정삭",211.2167,209.74436767,192.19489508],["A19.H","그릴부 코너중삭",166.4667,166.18446468,164.85424053],["A20.H","그릴부 코너중삭",165.9,163.60220725,163.29242891],["A21.H","그릴부 코너중삭",280.3333,270.83824719,280.81584567],["A22.H","그릴부 코너중삭",265.6833,265.54326963,271.73348304],["A23.H","그릴부 코너중삭",166.7333,161.44776718,166.4746709],["A24.H","그릴부 코너중삭",169.4333,164.31883551,168.425872],["A25.H","그릴부 코너중삭",245.45,256.74678234,270.51290826],["A26.H","그릴부 코너중삭",254.2167,251.92175472,273.15433479],["A27.H","그릴부 코너중삭",481.3667,464.20799381,497.89116002],["A28.H","그릴부 코너중삭",456.4,477.41920617,498.47526534],["SS11.H","그릴부정삭",230.65,223.67342544,231.19495054],["SS13.H","그릴부정삭",212.05,216.47838982,219.01373303],["SS15.H","그릴부정삭",230.8,224.81642563,231.3741359],["SS23.H","그릴부정삭",294.65,268.06782464,257.9514293],["SS30.H","그릴부정삭",241.1667,225.27867267,215.27851009],["SS37.H","그릴부정삭",124.35,152.39587194,146.53472389],["SS38.H","그릴부정삭",53.5833,49.34038281,46.29745487],["SS39.H","그릴부정삭",141.5,138.42121228,135.79623477],["SS6.H","그릴부정삭",363.4667,362.56925681,358.44794219],["SS8.H","그릴부정삭",355.25,358.6158085,348.02343294],["A59.H","도피부",77.0167,67.2247149,69.70774356],["A62.H","도피부",31.4,25.86033698,28.97554761],["A64.H","도피부",27.65,24.13675321,24.86858484],["A999.H","도피부",2.65,3.09530289,2.96170521],["P12.H","도피부",326.8167,304.02404964,330.65842075],["P37.H","도피부",19.1333,21.46824493,17.91564163],["S1.H","도피부",206.0833,186.24241874,186.46134446],["S2.H","도피부",210.1,191.88710921,189.58631562],["SS112.H","부분보정",6.0833,6.05407926,4.90183407],["SS113.H","부분보정",5.6167,6.14131482,4.77887657],["SS117.H","부분보정",1.9167,3.24994198,0.55520735],["SS119.H","부분보정",3.95,2.30971129,0.58049042],["SS76.H","부분보정",52.6333,47.23688707,39.55621137],["SS88.H","부분보정",6.0833,6.74186541,4.4656665],["SS89.H","부분보정",1.6333,1.58775381,1.89924191],["SS91.H","부분보정",3.8167,3.22698457,3.62851849],["SS96.H","부분보정",4.5333,5.65342498,5.63374276],["SS97.H","부분보정",5.6667,5.00850239,5.54899037],["SS99.H","부분보정",2.9,3.72814882,3.98203489],["A74.H","살제거",133.2167,137.9319188,130.22731432],["A76.H","살제거",141.5333,133.49652687,132.02009595],["S18.H","살제거",194.9333,175.59983027,198.8016979],["S20.H","살제거",173.0333,193.79335378,200.65460962],["P14.H","포켓",11.8667,11.08400858,11.1464426],["P15.H","포켓",276.2667,294.15085083,308.84874712],["P42.H","포켓",20.2833,19.51549561,14.65544829]]}</script>
 <script>
 "use strict";
@@ -568,6 +583,78 @@ function recentWorkJobs() {
 const savedWorkOrders = new Set();
 const predictionWorkOrders = new Set();
 let savedPrediction = null;
+const timeInputs = new Map(), timeInputLoads = new Map();
+let timeEntry = null;
+
+// Use the active work order for time entries and restored comparisons.
+function timeInputWork() {
+  return (savedPrediction?.work || byId("local-work-order").value.trim() || localWorkOrder || jobs[activeJob]?.work || actualResult?.work_order || "").toUpperCase();
+}
+
+// Read or update time entries through the same work-order endpoint.
+async function timeInputRequest(work, entry) {
+  const response = await fetch("/api/time-inputs/" + encodeURIComponent(work), entry ?
+    {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(entry)} : {cache:"no-store"});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "시간 입력을 불러오지 못했습니다.");
+  return result;
+}
+
+// Refresh the comparison without replacing a different work order's screen.
+function applyTimeInputs(work, result) {
+  timeInputs.set(work,result);
+  if (timeInputWork() !== work) return;
+  if (result.actual) {
+    const sameWork = actualResult?.work_order.toUpperCase() === work;
+    actualResult = {...result.actual,name:sameWork ? actualResult.name : "저장된 실측 결과",
+      saved:true,jobId:sameWork ? actualResult.jobId : undefined};
+    byId("actual-work-order").value = work;
+  }
+}
+
+// Load persistent entries once per work order and refresh after log processing.
+function loadTimeInputs(work, refresh = false) {
+  if (!/^[A-Z0-9][A-Z0-9_-]{0,79}$/.test(work) || (timeInputs.has(work) && !refresh)) return Promise.resolve();
+  if (timeInputLoads.has(work) && !refresh) return timeInputLoads.get(work);
+  const pending = timeInputRequest(work).then(result => {
+    if (timeInputLoads.get(work) === pending) applyTimeInputs(work,result);
+    return true;
+  }).catch(error => {
+    if (timeInputWork() === work) byId("notice").textContent = error.message;
+    return false;
+  }).then(loaded => {
+    if (timeInputLoads.get(work) === pending) {
+      timeInputLoads.delete(work);
+      if (loaded && timeInputWork() === work) render();
+    }
+  });
+  timeInputLoads.set(work,pending);
+  return pending;
+}
+
+// Build an edit button scoped to one work order and program.
+function timeEntryButton(work, program, kind, entry, log) {
+  const button = element("button",entry ? "수정" : "입력");
+  button.type = "button";
+  button.setAttribute("aria-label",program + (kind === "manual_actuals" ? " 수동 실측" : " 작업자 예상") + " " + button.textContent);
+  button.onclick = () => {
+    const manual = kind === "manual_actuals";
+    timeEntry = {work,program,kind};
+    byId("time-entry-title").textContent = manual ? "수동 실측 시간" : "작업자 예상 시간";
+    byId("time-entry-program").textContent = work + " · " + program + (log ? " · 로그 실측 " + duration(Number(log.run_minutes_total) * 60) : "");
+    byId("manual-entry-fields").hidden = !manual;
+    byId("time-entry-minutes").value = entry?.minutes ?? "";
+    byId("time-entry-source").value = entry?.input_source ?? "";
+    byId("time-entry-reason").value = entry?.reason ?? "";
+    byId("time-entry-source").required = byId("time-entry-reason").required = manual;
+    const selection = byId("time-entry-selection");
+    selection.querySelector('option[value="log"]').disabled = !log;
+    selection.value = entry?.selected_source || "draft";
+    byId("time-entry-error").textContent = "";
+    byId("time-entry-dialog").showModal();
+  };
+  return button;
+}
 
 // Fetch the durable work list independently of browser session records.
 async function refreshSavedWorkOrders() {
@@ -593,12 +680,10 @@ async function savedPredictionRequest(...parts) {
 
 // Restore the full comparison snapshot independently of the server's job memory.
 async function restoreSavedActual(work, view) {
-  const response = await fetch("/api/saved-actual/" + encodeURIComponent(work),{cache:"no-store"});
-  if (response.status === 404) return;
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "저장된 실측 조회 실패");
+  const result = await timeInputRequest(work);
   if (view !== activeView) return;
-  actualResult = {...result,name:"저장된 실측 결과",saved:true};
+  applyTimeInputs(work,result);
+  if (!result.actual) return;
   byId("actual-work-order").value = work;
   byId("actual-status").textContent = "저장된 실측 결과 불러오기 완료";
   reviewSelections.clear();
@@ -774,6 +859,7 @@ function applyJob(data) {
     if (data.result && actualResult?.jobId !== data.id) {
       actualResult = {...data.result,name:jobs[data.id].name,jobId:data.id};
       reviewSelections.clear();
+      void loadTimeInputs(data.work_order.toUpperCase(),true);
     }
     renderComparison();
     if (!byId("training").hidden) renderTraining();
@@ -1091,6 +1177,8 @@ function element(tag, text, css = "") {
 
 // 현재 조건으로 필터링한 표를 표시하되 합계는 전체 작업 기준으로 유지한다.
 function render(message) {
+  const entryWork = timeInputWork();
+  if (entryWork && !timeInputs.has(entryWork) && !timeInputLoads.has(entryWork)) void loadTimeInputs(entryWork);
   const stats = summarize(programs), partial = stats.failed + stats.pending + stats.unavailable > 0;
   const saved = source === folders.saved;
   const example = source === folders.example;
@@ -1184,12 +1272,15 @@ function render(message) {
       };
       manage.append(button);
     }
-    tr.append(element("td",row.process), id, element("td",duration(row.seconds),"num"), stateCell, manage);
+    const estimate = timeInputs.get(entryWork)?.operator_estimates.find(item => comparisonKey(item.program_id) === comparisonKey(row.path));
+    const operator = element("td",estimate ? duration(Number(estimate.minutes) * 60) + " " : "— ");
+    if (row.uploaded && timeInputs.has(entryWork)) operator.append(timeEntryButton(entryWork,row.path,"operator_estimates",estimate));
+    tr.append(element("td",row.process), id, element("td",duration(row.seconds),"num"),operator,stateCell,manage);
     tbody.append(tr);
   }
   if (!shown.length) {
     const tr = element("tr"), td = element("td","선택한 조건에 맞는 프로그램이 없습니다.");
-    td.colSpan = 5;
+    td.colSpan = 6;
     tr.append(td);
     tbody.append(tr);
   }
@@ -1463,19 +1554,26 @@ async function prepareActual() {
 
 // 같은 작업의 예측·실측을 대조하고 신규 학습 포함 여부를 계산한다.
 function getComparisonRows() {
-  const actuals = new Map((actualResult?.targets || []).map(row => [comparisonKey(row.program_id),Number(row.run_minutes_total) * 60]));
-  const reviews = new Map((actualResult?.reviews || []).map(row => [comparisonKey(row.program_id),row]));
+  const work = timeInputWork();
+  const actualData = actualResult?.work_order.toUpperCase() === work ? actualResult : null;
+  const estimates = new Map((timeInputs.get(work)?.operator_estimates || []).map(row => [comparisonKey(row.program_id),row]));
+  const actuals = new Map((actualData?.targets || []).map(row => [comparisonKey(row.program_id),Number(row.run_minutes_total) * 60]));
+  const sources = new Map((actualData?.targets || []).map(row => [comparisonKey(row.program_id),row.actual_source || "log"]));
+  const logs = new Map((actualData?.log_targets || actualData?.targets || []).map(row => [comparisonKey(row.program_id),row]));
+  const manual = new Map((actualData?.manual_actuals || []).map(row => [comparisonKey(row.program_id),row]));
+  const reviews = new Map((actualData?.reviews || []).map(row => [comparisonKey(row.program_id),row]));
   const baseline = trainingModels.get(predictionModel);
-  const existingIds = predictionModel ? (baseline && actualResult ? (baseline.programs[actualResult.work_order.toUpperCase()] || []) : null) :
-    actualResult?.existing_training_ids;
+  const existingIds = predictionModel ? (baseline && actualData ? (baseline.programs[actualData.work_order.toUpperCase()] || []) : null) :
+    actualData?.existing_training_ids;
   const existing = new Set((existingIds || []).map(comparisonKey));
-  const targetIds = new Map((actualResult?.targets || []).map(row => [comparisonKey(row.program_id),row.program_id]));
+  const targetIds = new Map((actualData?.targets || []).map(row => [comparisonKey(row.program_id),row.program_id]));
   const uploaded = programs.filter(row => row.uploaded);
-  const comparable = actualResult ? (actualResult.work_order.trim().toUpperCase() === localWorkOrder.trim().toUpperCase() ? [...uploaded] : []) : programs;
-  const inventory = new Set([...(actualResult?.nc_program_ids || []), ...actuals.keys(), ...reviews.keys()].map(comparisonKey));
-  const matches = actualResult ? actualComparisonKeys(comparable,inventory) : [];
+  const comparable = actualData ? (actualData.work_order.trim().toUpperCase() === localWorkOrder.trim().toUpperCase() ? [...uploaded] : []) : [...programs];
+  const inventory = new Set([...(actualData?.nc_program_ids || []), ...actuals.keys(), ...reviews.keys(), ...manual.keys()].map(comparisonKey));
+  const matches = actualData ? actualComparisonKeys(comparable,inventory) :
+    comparable.map(row => ({key:comparisonKey(row.path),ambiguous:false}));
   const known = new Set(matches.filter(match => !match.ambiguous).map(match => match.key));
-  for (const entry of [...(actualResult?.targets || []), ...(actualResult?.reviews || [])]) {
+  for (const entry of [...(actualData?.targets || []), ...(actualData?.reviews || []), ...manual.values(), ...estimates.values()]) {
     const key = comparisonKey(entry.program_id);
     if (known.has(key)) continue;
     const parts = entry.program_id.split("/");
@@ -1485,16 +1583,19 @@ function getComparisonRows() {
   }
   return comparable.map((program,index) => {
     const match = matches[index];
-    const actual = actualResult ? (match.ambiguous ? null : actuals.get(match.key) ?? null) : program.actual ?? null;
+    const key = match?.ambiguous ? null : (match?.key || comparisonKey(program.path));
+    const actual = actualData ? (match.ambiguous ? null : actuals.get(match.key) ?? null) : program.actual ?? null;
     const review = match && !match.ambiguous ? reviews.get(match.key) : null;
     const difference = program.seconds === null || actual === null ? null : program.seconds - actual;
     const relativeError = difference !== null && Number.isFinite(difference) && Number.isFinite(actual) && actual > 0
       ? 100 * difference / actual : null;
     const outlier = relativeError !== null && Math.abs(relativeError) >= 5;
-    const existingTraining = actualResult ? existing.has(match?.key) : program.existingTraining;
+    const existingTraining = actualData ? existing.has(match?.key) : program.existingTraining;
     const reviewable = !existingTraining && actual !== null &&
-      (actualResult ? Array.isArray(existingIds) : isDemoWork() && difference !== null);
+      (actualData ? Array.isArray(existingIds) : isDemoWork() && difference !== null);
     return {...program, actual, difference, relativeError, outlier, existingTraining, reviewable, targetProgramId:targetIds.get(match?.key),
+      timeProgramId:key, estimate:estimates.get(comparisonKey(program.path)) || estimates.get(key),
+      actualSource:sources.get(key), manualEntry:manual.get(key), logEntry:logs.get(key),
       training: reviewable && (reviewSelections.get(match?.key || comparisonKey(program.path)) ?? true),
       reviewReason: match?.ambiguous ? "동일 파일명 또는 경로 후보가 여러 개입니다. 공정 폴더를 포함해 선택하세요." : review?.reason,
       comparisonStatus: match?.ambiguous ? "공정 확인 필요" : difference === null ? (actual === null ? (review ? (review.status === "pending" ? "실측 보류" : "실측 제외") : "실측 대기") : "예측 대기") :
@@ -1521,7 +1622,7 @@ function renderComparison() {
   byId("actual-start").textContent = actualRunning ? "실측 전처리 진행 중" : "실측 전처리 시작";
   byId("actual-start").disabled = submitting || actualRunning || !actualSelection ||
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(byId("actual-work-order").value.trim());
-  byId("actual-download").disabled = !actualResult;
+  byId("actual-download").disabled = !actualResult?.targets.length;
   byId("compare-work").textContent = (actualResult ? "실측 작업번호 " + actualResult.work_order : source) + " · 프로그램 " + rows.length + "개";
   const comparisonModel = comparisonModelVersion();
   byId("compare-source").textContent = actualResult ? actualResult.name + " · 실측 확정 " + actualResult.targets.length + "개" +
@@ -1583,14 +1684,25 @@ function renderComparison() {
       };
       decision.append(button);
     }
+    const actualCell = element("td",duration(item.actual),"num");
+    if (item.actualSource) actualCell.append(element("small",item.actualSource === "manual" ? "수동 실측" : "로그 실측"));
+    if (item.manualEntry && item.logEntry) actualCell.append(element("small",
+      "로그 " + duration(Number(item.logEntry.run_minutes_total) * 60) + " · 수동 " + duration(Number(item.manualEntry.minutes) * 60)));
+    if (item.manualEntry?.status === "draft") actualCell.append(element("small",
+      "수동 " + duration(Number(item.manualEntry.minutes) * 60) + " · 확정 대기"));
+    const work = timeInputWork();
+    if (timeInputs.has(work) && item.timeProgramId && (item.uploaded || actualResult || item.estimate)) {
+      actualCell.append(timeEntryButton(work,item.timeProgramId,"manual_actuals",item.manualEntry,item.logEntry));
+    }
     row.append(element("td",item.process),name,element("td",duration(item.seconds),"num"),
-      element("td",duration(item.actual),"num"),element("td",delta,"num" + (diff > 0 ? " over" : diff < 0 ? " under" : "")),
+      element("td",duration(item.estimate ? Number(item.estimate.minutes) * 60 : null),"num"),actualCell,
+      element("td",delta,"num" + (diff > 0 ? " over" : diff < 0 ? " under" : "")),
       comparisonErrorCell(item),comparisonStatusCell(item),decision);
     tbody.append(row);
   }
   if (!shown.length) {
     const row = element("tr"), cell = element("td","선택한 조건에 맞는 프로그램이 없습니다.");
-    cell.colSpan = 8;
+    cell.colSpan = 9;
     row.append(cell);
     tbody.append(row);
   }
@@ -1625,8 +1737,8 @@ function downloadComparison() {
     ["작업",actualResult ? actualResult.work_order : source],
     ["예측 기준",demo ? "run_seconds_total" : "run_minutes_total (초로 환산)"],
     ["차이","예측 − 실측"],["오차율 (%)","차이 ÷ 실측 × 100"],[],
-    ["공정","프로그램","상대 경로","예측 (초)","실측 (초)","차이 (초)","오차율 (%)","비교 상태","학습 포함"],
-    ...rows.map(row => [row.process,row.name,row.path,row.seconds ?? "",row.actual ?? "",
+    ["공정","프로그램","상대 경로","모델 예측 (초)","작업자 예상 (분)","확정 실측 (초)","실측 출처","차이 (초)","오차율 (%)","비교 상태","학습 포함"],
+    ...rows.map(row => [row.process,row.name,row.path,row.seconds ?? "",row.estimate ? Number(row.estimate.minutes) : "",row.actual ?? "",row.actualSource ?? "",
       row.difference ?? "",row.relativeError ?? "",row.comparisonStatus,row.existingTraining ? "기존 학습 포함" :
         row.reviewable ? (row.training ? "포함" : "제외") : ""]),
   ],"가동시간_실측_비교_" + (actualResult?.work_order || byId("work-order").value) + ".xlsx","실측 비교");
@@ -2110,6 +2222,7 @@ function showScreen() {
   }
   if (display === "comparison") {
     renderComparison();
+    void loadTimeInputs(timeInputWork());
     if (!actualSelection && localWorkOrder && !["queued","running"].includes(actualProgress?.state)) {
       void connectActualFolder(localWorkOrder);
     }
@@ -2161,6 +2274,32 @@ for (const id of ["actual-folder","actual-files"]) {
 byId("actual-work-order").oninput = renderComparison;
 byId("actual-work-order").onchange = () => { void connectActualFolder(byId("actual-work-order").value.trim(),true); };
 byId("actual-form").onsubmit = event => { event.preventDefault(); prepareActual(); };
+byId("time-entry-cancel").onclick = () => byId("time-entry-dialog").close();
+byId("time-entry-dialog").oncancel = event => {
+  if (byId("time-entry-save").disabled) event.preventDefault();
+};
+byId("time-entry-form").onsubmit = async event => {
+  event.preventDefault();
+  const {work,program,kind} = timeEntry;
+  const save = byId("time-entry-save");
+  save.disabled = true;
+  byId("time-entry-cancel").disabled = true;
+  try {
+    const result = await timeInputRequest(work,{program_id:program,kind,minutes:byId("time-entry-minutes").value,
+      reason:byId("time-entry-reason").value,input_source:byId("time-entry-source").value,selection:byId("time-entry-selection").value});
+    timeInputLoads.delete(work);
+    applyTimeInputs(work,result);
+    savedWorkOrders.add(work);
+    byId("time-entry-dialog").close();
+    renderJobList();
+    render();
+  } catch (error) {
+    byId("time-entry-error").textContent = error.message;
+  } finally {
+    save.disabled = false;
+    byId("time-entry-cancel").disabled = false;
+  }
+};
 byId("actual-download").onclick = () => {
   if (actualResult) saveBlob(new Blob(["\uFEFF",actualResult.csv],{type:"text/csv;charset=utf-8"}),actualResult.filename);
 };

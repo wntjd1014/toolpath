@@ -26,8 +26,8 @@ if str(CODE_ROOT) not in sys.path:
 
 from common.paths import (  # noqa: E402
     ANALYSIS_BASE_ROOT,
+    MODEL2_DATASET_PREFIX,
     REVIEWED_TARGET_PREFIX,
-    TARGET_TESTS_ROOT,
     TARGETS_ROOT,
     get_feature_engineering_root,
     get_model_paths,
@@ -296,12 +296,11 @@ def build_reviewed_datasets(
         work_order = path.stem.removeprefix(REVIEWED_TARGET_PREFIX)
         batches[work_order] = build_reviewed_work_order(work_order, path, analysis_root)
 
-    output_dir = output_root / "nc_engineered"
     for work_order, (fields, rows) in batches.items():
-        output = output_dir / f"model1_training_{work_order}.csv"
+        output = output_root / f"{MODEL2_DATASET_PREFIX}{work_order}.csv"
         write_csv(output, fields, rows)
         print(f"{output.name}: {len(rows)} rows")
-    print(f"total={sum(len(rows) for _, rows in batches.values())} output={output_dir}")
+    print(f"total={sum(len(rows) for _, rows in batches.values())} output={output_root}")
 
 
 def main() -> None:
@@ -313,7 +312,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--analysis-root", type=Path,
-        help="Feature input root. Defaults to analysis for comparison and analysis/target_tests/v06 for reviewed-nc.",
+        help="Feature input root. Defaults to analysis.",
     )
     parser.add_argument(
         "--target-root", type=Path, help="Reviewed target CSV folder. Defaults to analysis/targets.",
@@ -328,10 +327,10 @@ def main() -> None:
     if args.mode == "reviewed-nc":
         if args.datasets is not None:
             parser.error("--datasets is only supported with --mode comparison")
-        analysis_root = args.analysis_root or TARGET_TESTS_ROOT / "v06"
-        output_root = args.output_root or get_model_paths(analysis_root, "model2").root / "datasets_nc_engineered_262"
+        analysis_root = args.analysis_root or ANALYSIS_BASE_ROOT
+        output_root = args.output_root or get_model_paths(analysis_root, "model2").datasets_root
         build_reviewed_datasets(
-            analysis_root, output_root, args.dataset, target_root=args.target_root or TARGETS_ROOT,
+            analysis_root, output_root, args.dataset, target_root=args.target_root or analysis_root / TARGETS_ROOT.name,
             work_orders=args.work_orders,
         )
     else:

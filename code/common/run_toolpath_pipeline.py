@@ -417,14 +417,13 @@ def build_stages(
 
 def build_linear_model2_stages(work_root: Path) -> list[Stage]:
     """Build the reviewed Model 2 dataset and train it from current analysis outputs."""
-    from common.model2_training import LINEAR_MODEL_NAME, linear_run_root_for, reviewed_model2_root
+    from common.model2_training import LINEAR_MODEL_NAME, MODEL2_DATASET_PREFIX, linear_run_root_for, reviewed_model2_root
 
     work_orders = discover_datasets(work_root)
     analysis_root = work_root / ANALYSIS_DIR_NAME
     model1_root = get_model_paths(analysis_root, "model1").datasets_root
     reviewed_root = reviewed_model2_root(analysis_root)
-    dataset_names = [f"model1_training_{job}.csv" for job in work_orders]
-    datasets = [reviewed_root / "nc_engineered" / name for name in dataset_names]
+    datasets = [reviewed_root / f"{MODEL2_DATASET_PREFIX}{job}.csv" for job in work_orders]
     targets = [get_reviewed_target_path(analysis_root, job) for job in work_orders]
     build_script = work_root / "code" / "03_build" / "build_model2_training_dataset.py"
     train_script = work_root / "code" / "05_model" / "model2" / "train_model2_linear_residual.py"
@@ -434,7 +433,7 @@ def build_linear_model2_stages(work_root: Path) -> list[Stage]:
         [sys.executable, "-B", str(build_script), "--mode", "reviewed-nc",
          "--analysis-root", str(analysis_root), "--target-root", str(targets[0].parent),
          "--output-root", str(reviewed_root), "--work-orders", *work_orders],
-        [*targets, *(model1_root / name for name in dataset_names),
+        [*targets, *(model1_root / f"model1_training_{job}.csv" for job in work_orders),
          *(get_feature_engineering_root(analysis_root, job) / "nc_engineered_features.csv" for job in work_orders)],
         datasets,
         phase="model",
