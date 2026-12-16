@@ -486,7 +486,7 @@ def save_actual_result(result):
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".actual-", dir=path.parent) as temporary:
         staged = Path(temporary) / path.name
-        staged.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        staged.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
         staged.replace(path)
 
 
@@ -570,10 +570,37 @@ def save_training_status(job):
     folder.mkdir(parents=True, exist_ok=True)
     fields = ("id", "work_order", "state", "created", "started", "finished", "error", "model_id", "candidate_version")
     record = {field: job.get(field) for field in fields}
+    pending = folder / (job["id"] + ".json")
+    version = record["candidate_version"]
+    destination = folder / (version + ".json") if job["state"] == "done" and version else pending
+    if destination != pending and destination.exists():
+        existing = json.loads(destination.read_text(encoding="utf-8"))
+        if existing["id"] != job["id"]:
+            raise ValueError(f"같은 모델 버전의 학습 이력이 이미 있습니다: {destination.name}")
     with TemporaryDirectory(prefix=".run-", dir=folder) as temporary:
-        path = Path(temporary) / (job["id"] + ".json")
-        path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-        path.replace(folder / path.name)
+        path = Path(temporary) / destination.name
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        path.replace(destination)
+    if destination != pending:
+        pending.unlink(missing_ok=True)
+
+
+def training_history_records(base, paths):
+    """Read completed and legacy histories once per run ID."""
+    records = {}
+    for path in paths:
+        if not re.fullmatch(r"[a-f0-9]{32}|model_jobs_\d+_programs_\d+_run_\d+", path.stem):
+            continue
+        if not path.resolve().is_relative_to(base):
+            continue
+        try:
+            record = read_training_status(path)
+        except FileNotFoundError:
+            continue
+        key = (record["work_order"], record["id"])
+        if key not in records or path.stem == record.get("candidate_version"):
+            records[key] = (path, record)
+    return records
 
 
 def read_training_status(path, *, include_result=False):
@@ -635,7 +662,9 @@ def train_job(job, targets, baseline, reference):
             registered_model(staged)
             result = {"version":output.name, "output":str(output), "rows":len(metadata), "data_folder":str(data_folder),
                       "work_order":work, "run_id":job["id"], "metrics":metrics, "comparison":comparison}
-            (staged / "training_result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            (staged / "training_result.json").write_text(
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
+            )
             save_work_order_training_data(data_folder, work, metadata, actual, feed, matrices["with_process"])
             staged.rename(output)
         with JOB_LOCK:
@@ -659,9 +688,11 @@ def train_job(job, targets, baseline, reference):
 def candidate_output(metadata):
     """Name the next candidate run using the final training cohort."""
     root = MODEL_REGISTRY_ROOT / "candidates"
+    versions = [path.name for path in root.glob("model_jobs_*_programs_*_run_*") if path.is_dir()]
+    versions.extend(path.stem for path in TRAINING_ANALYSIS_ROOT.glob("work_orders/*/training_runs/model_jobs_*.json"))
     numbers = [
-        int(match[1]) for path in root.glob("model_jobs_*_programs_*_run_*") if path.is_dir()
-        if (match := re.fullmatch(r"model_jobs_\d+_programs_\d+_run_(\d+)", path.name))
+        int(match[1]) for version in versions
+        if (match := re.fullmatch(r"model_jobs_\d+_programs_\d+_run_(\d+)", version))
     ]
     jobs = {row["work_order"].strip().upper() for row in metadata}
     return root / f"model_jobs_{len(jobs)}_programs_{len(metadata)}_run_{max(numbers, default=0)+1}"
@@ -788,16 +819,19 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if training_lookup:
             work, run_id = training_lookup.groups()
             try:
-                if work:
-                    payload = read_training_status(training_history_folder(work) / (run_id + ".json"), include_result=True)
-                else:
-                    base = (TRAINING_ANALYSIS_ROOT / "work_orders").resolve()
-                    runs = []
-                    for path in base.glob("*/training_runs/*.json"):
-                        if not re.fullmatch(r"[a-f0-9]{32}", path.stem) or not path.resolve().is_relative_to(base):
-                            continue
-                        runs.append(read_training_status(path))
-                    payload = {"runs": sorted(runs, key=lambda row: (row["created"], row["id"]), reverse=True)}
+                with JOB_LOCK:
+                    if work:
+                        folder = training_history_folder(work)
+                        records = training_history_records(folder, folder.glob("*.json"))
+                        match = records.get((work.upper(), run_id))
+                        if match is None:
+                            raise FileNotFoundError(run_id)
+                        payload = read_training_status(match[0], include_result=True)
+                    else:
+                        base = (TRAINING_ANALYSIS_ROOT / "work_orders").resolve()
+                        records = training_history_records(base, base.glob("*/training_runs/*.json"))
+                        runs = [record for _, record in records.values()]
+                        payload = {"runs": sorted(runs, key=lambda row: (row["created"], row["id"]), reverse=True)}
                 self.send_json(200, payload)
             except FileNotFoundError:
                 self.send_json(404, {"error":"저장된 학습 실행을 찾을 수 없습니다."})

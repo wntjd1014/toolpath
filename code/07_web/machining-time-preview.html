@@ -313,7 +313,7 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
   <form id="time-entry-form">
     <h2 id="time-entry-title"></h2>
     <p id="time-entry-program" class="support"></p>
-    <p><label for="time-entry-minutes">시간 (분)</label> <input id="time-entry-minutes" type="number" min="0.000001" step="any" required></p>
+    <p><label for="time-entry-value" id="time-entry-label">시간 (분)</label> <input id="time-entry-value" type="number" min="0.000001" step="any" required></p>
     <div id="manual-entry-fields">
       <p><label for="time-entry-source">출처</label> <input id="time-entry-source" maxlength="200" placeholder="예: 작업일보"></p>
       <p><label for="time-entry-reason">입력 사유</label> <input id="time-entry-reason" maxlength="500"></p>
@@ -643,7 +643,8 @@ function timeEntryButton(work, program, kind, entry, log) {
     byId("time-entry-title").textContent = manual ? "수동 실측 시간" : "작업자 예상 시간";
     byId("time-entry-program").textContent = work + " · " + program + (log ? " · 로그 실측 " + duration(Number(log.run_minutes_total) * 60) : "");
     byId("manual-entry-fields").hidden = !manual;
-    byId("time-entry-minutes").value = entry?.minutes ?? "";
+    byId("time-entry-label").textContent = manual ? "시간 (초)" : "시간 (분)";
+    byId("time-entry-value").value = entry ? (manual ? Number((Number(entry.minutes) * 60).toPrecision(15)) : entry.minutes) : "";
     byId("time-entry-source").value = entry?.input_source ?? "";
     byId("time-entry-reason").value = entry?.reason ?? "";
     byId("time-entry-source").required = byId("time-entry-reason").required = manual;
@@ -2285,7 +2286,9 @@ byId("time-entry-form").onsubmit = async event => {
   save.disabled = true;
   byId("time-entry-cancel").disabled = true;
   try {
-    const result = await timeInputRequest(work,{program_id:program,kind,minutes:byId("time-entry-minutes").value,
+    const value = byId("time-entry-value").valueAsNumber;
+    const minutes = kind === "manual_actuals" ? value / 60 : value;
+    const result = await timeInputRequest(work,{program_id:program,kind,minutes,
       reason:byId("time-entry-reason").value,input_source:byId("time-entry-source").value,selection:byId("time-entry-selection").value});
     timeInputLoads.delete(work);
     applyTimeInputs(work,result);
