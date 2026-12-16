@@ -315,8 +315,8 @@ details{margin-top:14px}summary{width:max-content;max-width:100%;cursor:pointer;
     <p id="time-entry-program" class="support"></p>
     <p><label for="time-entry-value" id="time-entry-label">시간 (분)</label> <input id="time-entry-value" type="number" min="0.000001" step="any" required></p>
     <div id="manual-entry-fields">
-      <p><label for="time-entry-source">출처</label> <input id="time-entry-source" maxlength="200" placeholder="예: 작업일보"></p>
-      <p><label for="time-entry-reason">입력 사유</label> <input id="time-entry-reason" maxlength="500"></p>
+      <p><label for="time-entry-source">출처 (선택)</label> <input id="time-entry-source" maxlength="200" placeholder="예: 작업일보"></p>
+      <p><label for="time-entry-reason">입력 사유 (선택)</label> <input id="time-entry-reason" maxlength="500"></p>
       <p><label for="time-entry-selection">실측 확정</label>
         <select id="time-entry-selection"><option value="draft">임시 저장</option><option value="manual">수동값 확정</option><option value="log">로그값 확정</option></select></p>
     </div>
@@ -647,7 +647,6 @@ function timeEntryButton(work, program, kind, entry, log) {
     byId("time-entry-value").value = entry ? (manual ? Number((Number(entry.minutes) * 60).toPrecision(15)) : entry.minutes) : "";
     byId("time-entry-source").value = entry?.input_source ?? "";
     byId("time-entry-reason").value = entry?.reason ?? "";
-    byId("time-entry-source").required = byId("time-entry-reason").required = manual;
     const selection = byId("time-entry-selection");
     selection.querySelector('option[value="log"]').disabled = !log;
     selection.value = entry?.selected_source || "draft";

@@ -1074,11 +1074,11 @@ class PreviewHandler(BaseHTTPRequestHandler):
             entry = {"program_id": program, "minutes": minutes, "updated_at": datetime.now(timezone.utc).isoformat()}
             with JOB_LOCK:
                 if kind == "manual_actuals":
-                    reason = data["reason"].strip()
-                    input_source = data["input_source"].strip()
+                    reason = data.get("reason", "").strip()
+                    input_source = data.get("input_source", "").strip()
                     selection = data["selection"]
-                    if not reason or not input_source or len(reason) > 500 or len(input_source) > 200:
-                        raise ValueError("시간의 출처와 입력 사유를 확인하세요.")
+                    if len(reason) > 500 or len(input_source) > 200:
+                        raise ValueError("입력 사유는 500자, 출처는 200자까지 입력할 수 있습니다.")
                     if selection not in {"draft", "manual", "log"}:
                         raise ValueError("실측 확정 상태를 확인하세요.")
                     if selection == "log":
