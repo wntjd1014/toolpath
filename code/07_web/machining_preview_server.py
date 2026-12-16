@@ -54,7 +54,9 @@ from actual_runtime import ACTUAL_FILES, TARGET_FIELDS, actual_paths, build_actu
 from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
 from prediction_history import IDENTIFIER, history_folder, latest_results, read_history, save_prediction, saved_models
 
-OPERATION_ROOT = Path(os.environ.get("TOOLPATH_OPERATION_ROOT") or WORK_ROOT / "toolpath_operation").expanduser().resolve()
+# A release keeps its code and model locally and shares the deployment root's operation data.
+OPERATION_BASE = WORK_ROOT.parent.parent if WORK_ROOT.parent.name.casefold() == "releases" else WORK_ROOT
+OPERATION_ROOT = Path(os.environ.get("TOOLPATH_OPERATION_ROOT") or OPERATION_BASE / "toolpath_operation").expanduser().resolve()
 TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(OPERATION_ROOT)
 MODEL_REGISTRY_ROOT = Path(os.environ.get("TOOLPATH_WEB_MODEL_ROOT") or
                            TRAINING_ANALYSIS_ROOT / "web_models").expanduser().resolve()
