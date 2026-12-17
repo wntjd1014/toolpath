@@ -2,6 +2,8 @@ r"""작업번호별 Bell 상세 결과를 선정된 실측 가공 회차와 비�
 
 사용 예
 python code/06_bell/compare_bell_telemetry.py --work-order 26M2270D_F03 --bell-run analysis/bell_test/26M2270D_F03/run_001
+--data-root로 작업번호 폴더들이 있는 원본 데이터 경로를 직접 지정할 수 있다.
+테스트 결과 통합: python code/06_bell/compare_bell_telemetry.py --bundle-root /path/to/bell_corner_v06_XXXXXX
 """
 
 import argparse
@@ -9,15 +11,23 @@ import csv
 from collections import Counter, defaultdict
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from io import TextIOWrapper
 from itertools import groupby, pairwise
 import math
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 DETAIL_SUFFIX = "_bell_blocks.csv"
+MATCH_BLOCK_DIR = "match_blocks"
+MATCH_BLOCK_FIELDS = ("nc_label", "cumulative_seconds", "entry_mm_s", "exit_mm_s", "peak_mm_s")
 TELEMETRY_OUTPUTS = ("bell_runtime_windows.csv", "bell_telemetry_match.csv", "bell_match_summary.csv")
+BUNDLE_FILES = (
+    "estimate/bell_statistics.csv", "estimate/program_comparison.csv",
+    "telemetry/bell_runtime_windows.csv", "telemetry/bell_match_summary.csv",
+)
 WINDOW_FIELDS = (
     "work_order", "program_id", "cycle_no", "start_label", "end_label",
     "start_epoch", "end_epoch", "actual_run_seconds", "bell_seconds",
@@ -98,19 +108,22 @@ def number(value):
     return result if math.isfinite(result) else None
 
 
+def resolve_log_dir(data_root, job):
+    """작업번호 아래의 가동 로그와 이송 로그가 함께 있는 위치를 찾는다."""
+    source = data_root / job / "시계열 data" / "가공"
+    candidates = [
+        p.parent for p in source.rglob("runtime_samples.csv")
+        if (p.parent / "machining_telemetry.csv").is_file()
+    ]
+    if len(candidates) != 1:
+        raise ValueError(f"{source}: 실측 CSV 쌍 {len(candidates)}개 발견. 로그 위치를 확인하세요.")
+    return candidates[0]
+
+
 def find_inputs(args):
     """프로젝트 설정을 기본값으로 삼고 실제 입력 경로를 결정한다."""
     root, job = args.project_root, args.work_order
-    log_dir = args.log_dir
-    if log_dir is None:
-        source = root / "data" / job / "시계열 data" / "가공"
-        candidates = [
-            p.parent for p in source.rglob("runtime_samples.csv")
-            if (p.parent / "machining_telemetry.csv").is_file()
-        ]
-        if len(candidates) != 1:
-            raise ValueError(f"{source}: 실측 CSV 쌍 {len(candidates)}개 발견. --log-dir로 지정하세요.")
-        log_dir = candidates[0]
+    log_dir = args.log_dir or resolve_log_dir(args.data_root or root / "data", job)
     analysis = root / "analysis"
     review = args.review or analysis / "targets" / "review" / f"target_review_{job}.csv"
     cycles = analysis / job / "validation" / "program_cycle_details.csv"
@@ -120,7 +133,10 @@ def find_inputs(args):
 def read_bell_paths(bell_run):
     """Bell 상세 경로에서 공정이 포함된 프로그램 ID를 찾는다."""
     estimate = bell_run / "estimate"
-    folder = (estimate if estimate.is_dir() else bell_run) / "block_details"
+    base = estimate if estimate.is_dir() else bell_run
+    folder = base / MATCH_BLOCK_DIR
+    if not folder.is_dir():
+        folder = base / "block_details"
     result = {}
     for path in sorted(folder.rglob(f"*{DETAIL_SUFFIX}")):
         name = path.relative_to(folder).as_posix().removesuffix(DETAIL_SUFFIX)
@@ -128,7 +144,7 @@ def read_bell_paths(bell_run):
             raise ValueError(f"Bell 상세 프로그램 ID 중복: {name}")
         result[key(name)] = (name, path)
     if not result:
-        raise ValueError(f"{folder}: 상세 파일이 없습니다. Bell 실행에 --write-block-details를 사용하세요.")
+        raise ValueError(f"{folder}: 비교 입력이 없습니다. Bell 실행에 --write-match-blocks 또는 --write-block-details를 사용하세요.")
     return result
 
 
@@ -179,8 +195,8 @@ def read_selection(job, review_path, cycle_path, bell_paths):
     return programs, by_file
 
 
-def read_samples(log_dir, job, by_file):
-    """작업번호와 선정 회차에 유일하게 속하는 샘플을 모은다."""
+def iter_cycle_samples(log_dir, job, by_file, *, include_ambiguous=False):
+    """선정 회차의 샘플을 반환하고 일반 비교에서는 중복 후보를 집계한다."""
     specs = (
         ("runtime_samples.csv", "program_name", "runtime", ("program_line", "run_seconds_inc", "delta_seconds")),
         ("machining_telemetry.csv", "program_no", "telemetry",
@@ -193,12 +209,33 @@ def read_samples(log_dir, job, by_file):
                 continue
             epoch = int(row["epoch"])
             matches = [cycle for cycle in by_file[name] if cycle.start <= epoch <= cycle.end]
-            if len(matches) == 1:
-                getattr(matches[0], output_field).append(row)
+            if include_ambiguous or len(matches) == 1:
+                for cycle in matches:
+                    yield cycle, output_field, row
             elif matches:
                 for cycle in matches:
                     counts = cycle.program.telemetry if output_field == "telemetry" else cycle.program.windows
                     counts[f"ambiguous_{output_field}_sample"] += 1
+
+
+def collect_match_labels(log_dir, job, by_file):
+    """구간 경계나 속도 매칭에 쓰일 수 있는 라벨을 프로그램별로 모은다."""
+    labels = defaultdict(set)
+    # 계산 실패 프로그램이 빠지면 비교 단계에서 중복 후보가 하나로 좁혀질 수 있다.
+    for cycle, kind, row in iter_cycle_samples(log_dir, job, by_file, include_ambiguous=True):
+        field = "program_line" if kind == "runtime" else "program_lines"
+        if (n := label(row[field])) is not None:
+            labels[key(cycle.program.name)].add(n)
+    return labels
+
+
+def read_samples(log_dir, job, by_file):
+    """비교에 사용하는 가동·이송 로그 열만 회차별로 보관한다."""
+    for cycle, kind, row in iter_cycle_samples(log_dir, job, by_file):
+        fields = ("program_line", "run_seconds_inc", "delta_seconds") if kind == "runtime" else (
+            "program_lines", "feed_rate", "feed_rate_target", "override_feed"
+        )
+        getattr(cycle, kind).append({field: row[field] for field in ("id", "machine_id", "epoch", *fields)})
 
 
 def read_blocks(path):
@@ -206,7 +243,7 @@ def read_blocks(path):
     blocks = {}
     duplicates = set()
     fields = ("entry_mm_s", "exit_mm_s", "peak_mm_s")
-    for row in rows(path, "nc_label", "cumulative_seconds", *fields):
+    for row in rows(path, *MATCH_BLOCK_FIELDS):
         n = label(row["nc_label"])
         if n is None:
             continue
@@ -465,21 +502,96 @@ def export(args, programs, by_file, bell_paths):
     return destination
 
 
+def bundle_test_results(root):
+    """완료된 작업번호별 결과를 코너 배율 열이 있는 통합 CSV 네 개로 압축한다."""
+    runs = []
+    pending = []
+    for corner in sorted(root.glob("corner_*")):
+        scale = corner.name.removeprefix("corner_")
+        if not corner.is_dir() or number(scale) is None:
+            continue
+        for job in sorted(path for path in corner.iterdir() if path.is_dir()):
+            candidates = [
+                run for run in sorted(job.glob("run_*"))
+                if run.is_dir() and re.fullmatch(r"run_[0-9]+", run.name)
+            ]
+            if len(candidates) > 1:
+                raise ValueError(f"{job}: 후보 실행이 여러 개입니다. 실험 폴더에는 배율·작업번호별 실행 하나가 필요합니다.")
+            if not candidates or not all((candidates[0] / name).is_file() for name in BUNDLE_FILES):
+                pending.append(f"{corner.name}/{job.name}")
+                continue
+            runs.append((scale, job.name, candidates[0]))
+    if not runs:
+        raise ValueError(f"{root}: 통합할 완료된 비교 결과가 없습니다.")
+
+    destination = root / "bell_test_results.zip"
+    with TemporaryDirectory(dir=root) as directory:
+        staging = Path(directory) / destination.name
+        with ZipFile(staging, "w", compression=ZIP_DEFLATED) as archive:
+            for relative_path in BUNDLE_FILES:
+                name = Path(relative_path).name
+                with archive.open(name, "w", force_zip64=True) as entry:
+                    with TextIOWrapper(entry, encoding="utf-8-sig", newline="") as output:
+                        writer = csv.writer(output)
+                        fields = None
+                        for scale, work_order, run in runs:
+                            source = run / relative_path
+                            with source.open(encoding="utf-8-sig", newline="") as stream:
+                                reader = csv.reader(stream)
+                                header = next(reader, None)
+                                if not header:
+                                    raise ValueError(f"{source}: CSV 헤더가 없습니다.")
+                                if "work_order" not in header and not relative_path.startswith("estimate/"):
+                                    raise ValueError(f"{source}: 작업번호 열이 없습니다.")
+                                work_order_index = header.index("work_order") if "work_order" in header else None
+                                columns = [column for column in header if column != "work_order"]
+                                if fields is None:
+                                    fields = columns
+                                    writer.writerow(("corner_speed_scale", "work_order", *fields))
+                                elif columns != fields:
+                                    raise ValueError(f"{source}: 통합 대상의 열 구성이 다릅니다.")
+                                for row in reader:
+                                    if not row:
+                                        continue
+                                    if len(row) != len(header):
+                                        raise ValueError(f"{source}:{reader.line_num}: 열 개수가 헤더와 다릅니다.")
+                                    if work_order_index is not None and row.pop(work_order_index) != work_order:
+                                        raise ValueError(f"{source}:{reader.line_num}: 작업번호가 폴더명과 다릅니다.")
+                                    writer.writerow((scale, work_order, *row))
+        staging.replace(destination)
+    print(f"통합 완료: {len(runs)}개 실행")
+    if pending:
+        print("비교 결과 미완료: " + ", ".join(pending))
+    return destination
+
+
 def main():
     """인자를 받아 한 작업번호의 모든 Bell 상세 파일을 비교한다."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--work-order", required=True)
-    parser.add_argument("--bell-run", required=True, type=Path, help="Bell 실행 폴더 (예: run_001)")
+    parser.add_argument("--work-order")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--bell-run", type=Path, help="Bell 실행 폴더 (예: run_001)")
+    mode.add_argument("--bundle-root", type=Path, help="corner_* 실행을 담은 실험 폴더. 다운로드용 ZIP 생성")
     script_dir = Path(__file__).resolve().parent
     default_root = script_dir.parent.parent if script_dir.parent.name == "code" else Path.cwd()
     parser.add_argument("--project-root", type=Path, default=default_root)
     parser.add_argument("--overwrite", action="store_true", help="같은 실행의 telemetry 결과 CSV 교체")
-    parser.add_argument("--log-dir", type=Path, help="두 실측 CSV가 들어 있는 폴더")
+    logs = parser.add_mutually_exclusive_group()
+    logs.add_argument("--log-dir", type=Path, help="두 실측 CSV가 들어 있는 폴더")
+    logs.add_argument("--data-root", type=Path, help="작업번호 폴더들이 있는 원본 데이터 경로")
     parser.add_argument("--review", type=Path, help="선정 회차 정보가 있는 target_review CSV")
     parser.add_argument("--window-seconds", type=int, default=60)
     parser.add_argument("--max-gap-seconds", type=int, default=10)
     args = parser.parse_args()
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.work_order):
+    if args.bundle_root is not None:
+        if args.work_order is not None:
+            parser.error("--bundle-root는 실험 폴더 전체를 통합합니다.")
+        try:
+            print(bundle_test_results(args.bundle_root.resolve()))
+        except (OSError, ValueError, csv.Error) as error:
+            parser.exit(1, f"오류: {error}\n")
+        return
+    if not args.work_order or not re.fullmatch(r"[A-Za-z0-9_-]+", args.work_order):
         parser.error("작업번호는 영문, 숫자, 밑줄, 하이픈만 사용할 수 있습니다.")
     if min(args.window_seconds, args.max_gap_seconds) <= 0:
         parser.error("구간 시간과 공백 기준은 양수여야 합니다.")

@@ -4,6 +4,7 @@ r"""기존 NC 파싱 결과에서 작업번호별 XYZ 이동시간을 추정하�
 선정 실측 회차에서 관측된 Cycle 9 드웰은 지정 시간으로 합산한다.
 여러 작업번호: --work-order 뒤에 작업번호를 공백으로 구분해 입력
 명령별 예측시간도 저장: --work-order에 --write-block-details 추가
+동일 구간 비교용 블록만 저장: --work-order에 --write-match-blocks --data-root /path/to/data 추가
 일부 프로그램만 검증: --program-id "3축정삭/SS44.H" 추가
 공정 폴더만 실행: --work-order 26M2270D_F03 --process-folder "B+15 정삭"
 저크를 고정한 코너 민감도 실험: --jerk-scale 2.0 --corner-speed-scale 1.1
@@ -18,7 +19,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import csv
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 import json
 import math
 from pathlib import Path
@@ -26,7 +27,10 @@ import re
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from compare_bell_telemetry import key as telemetry_key, read_selection, rows as csv_rows
+from compare_bell_telemetry import (
+    MATCH_BLOCK_DIR, MATCH_BLOCK_FIELDS, collect_match_labels, key as telemetry_key,
+    label as telemetry_label, read_selection, resolve_log_dir, rows as csv_rows,
+)
 
 
 ANALYSIS_ROOT = Path(__file__).resolve().parents[2] / "analysis"
@@ -87,7 +91,8 @@ class Segment:
     tolerance: float
     stop_before: bool
     length: float = 0.0
-    blocks: list[tuple[int, str, float]] = field(default_factory=list)
+    blocks: list[tuple[int, str, float]] | None = None
+    match_blocks: list[tuple[int, float, float]] | None = None
 
 
 def number(value):
@@ -134,7 +139,7 @@ def read_events(path):
     return sorted(events, key=lambda event: event[0]), counts, dwells
 
 
-def observed_dwell_lines(analysis_root, work_order, programs, selected_keys):
+def observed_dwell_lines(analysis_root, work_order, programs, selected_keys, *, data_root=None):
     """선정 회차에 유일하게 속하는 양수 가동시간 샘플의 블록 번호를 수집한다."""
     candidates = {}
     for program_id, (_, blocks) in programs.items():
@@ -147,7 +152,7 @@ def observed_dwell_lines(analysis_root, work_order, programs, selected_keys):
         return {}
     review = analysis_root / "targets" / "review" / f"target_review_{work_order}.csv"
     details = analysis_root / work_order / "validation" / "program_cycle_details.csv"
-    source = analysis_root.parent / "data" / work_order / "시계열 data" / "가공"
+    source = (data_root or analysis_root.parent / "data") / work_order / "시계열 data" / "가공"
     samples = list(source.rglob("runtime_samples.csv"))
     if not review.is_file() or not details.is_file() or len(samples) != 1:
         print(f"[{work_order}] 드웰 실행 근거를 찾지 못했습니다.", flush=True)
@@ -181,7 +186,7 @@ def axis_limit(direction, limits):
     return min(limit / abs(component) for component, limit in zip(direction, limits) if component)
 
 
-def read_segments(path, events, fallback_tolerance, keep_blocks, *, scales=BASELINE_SCALES):
+def read_segments(path, events, fallback_tolerance, keep_blocks, *, scales=BASELINE_SCALES, match_labels=None):
     """파싱된 직선 블록을 읽고 같은 이송의 연속 직선을 합친다."""
     segments = []
     skipped = Counter()
@@ -250,9 +255,16 @@ def read_segments(path, events, fallback_tolerance, keep_blocks, *, scales=BASEL
                 stop_before = stop_before or (prior is not None and prior.frame != frame)
                 segments.append(Segment(direction, limit, a, j, rapid, frame, tolerance, stop_before))
             segment = segments[-1]
+            start_x = segment.length
             segment.length += length
             if keep_blocks:
+                if segment.blocks is None:
+                    segment.blocks = []
                 segment.blocks.append((line, row["nc_label"], length))
+            elif match_labels and (label := telemetry_label(row["nc_label"])) in match_labels:
+                if segment.match_blocks is None:
+                    segment.match_blocks = []
+                segment.match_blocks.append((label, start_x, segment.length))
             valid_count += 1
             stop_before = row["cycle_call"] == "1"
     if not segments:
@@ -406,9 +418,10 @@ def write_detail(writer, segment, model, v0, v1, program_elapsed):
     """연속 구간을 원본 블록으로 나눠 시간과 속도를 기록한다."""
     peak, up, cruise, down, up_distance, _ = model
     x, t, v = 0.0, 0.0, v0
-    for i, (line, label, length) in enumerate(segment.blocks):
+    blocks = segment.blocks or ()
+    for i, (line, label, length) in enumerate(blocks):
         end_x = x + length
-        if i + 1 == len(segment.blocks):
+        if i + 1 == len(blocks):
             end_t, end_v = up + cruise + down, v1
         else:
             end_t, end_v = time_at_position(end_x, model, v0, v1)
@@ -420,7 +433,20 @@ def write_detail(writer, segment, model, v0, v1, program_elapsed):
         x, t, v = end_x, end_t, end_v
 
 
-def estimate(segments, output, *, corner_speed_scale=1.0):
+def write_match_detail(writer, segment, model, v0, v1, program_elapsed):
+    """매칭 가능한 블록의 누적 이동시간과 진입·이탈·최고속도만 저장한다."""
+    peak, up, cruise, down, up_distance, _ = model
+    for label, start_x, end_x in segment.match_blocks or ():
+        entry = time_at_position(start_x, model, v0, v1)[1] if start_x else v0
+        if end_x == segment.length:
+            end_t, exit_speed = up + cruise + down, v1
+        else:
+            end_t, exit_speed = time_at_position(end_x, model, v0, v1)
+        block_peak = peak if start_x <= up_distance <= end_x else max(entry, exit_speed)
+        writer.writerow((label, program_elapsed + end_t, entry, exit_speed, block_peak))
+
+
+def estimate(segments, output, *, corner_speed_scale=1.0, match_only=False):
     """계획된 속도로 일반 이송·급속 이송 시간을 합산한다."""
     speeds = boundary_speeds(segments, corner_speed_scale=corner_speed_scale)
     totals = {"feed": 0.0, "rapid": 0.0}
@@ -428,7 +454,7 @@ def estimate(segments, output, *, corner_speed_scale=1.0):
     zero_boundary_segments = 0
     writer = csv.writer(output) if output is not None else None
     if writer is not None:
-        writer.writerow((
+        writer.writerow(MATCH_BLOCK_FIELDS if match_only else (
             "line_no", "nc_label", "mode", "distance_mm", "speed_limit_mm_s",
             "entry_mm_s", "exit_mm_s", "peak_mm_s", "bell_seconds", "cumulative_seconds",
         ))
@@ -437,8 +463,10 @@ def estimate(segments, output, *, corner_speed_scale=1.0):
         zero_boundary_segments += v0 == v1 == 0.0
         model = profile(segment, v0, v1)
         seconds = sum(model[1:4])
-        if writer is not None:
+        if writer is not None and not match_only:
             write_detail(writer, segment, model, v0, v1, elapsed)
+        elif writer is not None and segment.match_blocks:
+            write_match_detail(writer, segment, model, v0, v1, elapsed)
         totals["rapid" if segment.rapid else "feed"] += seconds
         elapsed += seconds
     return totals, elapsed, zero_boundary_segments
@@ -492,7 +520,7 @@ def find_programs(parsed_root):
 
 
 def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_out=None, *,
-                     dwell_observations=(), scales=BASELINE_SCALES):
+                     dwell_observations=(), scales=BASELINE_SCALES, match_labels=None):
     """한 NC 프로그램의 Bell 계산 결과와 제외 내역을 반환한다."""
     if events_path is None:
         if not blocks_path.name.endswith(BLOCK_SUFFIX):
@@ -506,13 +534,16 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
     if unconfirmed := sum(hits == 0 for hits in dwell_hits):
         excluded_events["unconfirmed_dwell_definitions"] = unconfirmed
     program, segments, valid_count, skipped = read_segments(
-        blocks_path, events, fallback_tolerance, keep_blocks=blocks_out is not None, scales=scales,
+        blocks_path, events, fallback_tolerance, keep_blocks=blocks_out is not None and match_labels is None,
+        scales=scales, match_labels=match_labels,
     )
     if blocks_path.name.endswith(BLOCK_SUFFIX) and program.casefold() != blocks_path.name.removesuffix(BLOCK_SUFFIX).casefold():
         raise ValueError(f"파싱 파일명과 내부 프로그램명이 일치하지 않습니다: {blocks_path}")
     if blocks_out:
         with blocks_out.open("x", encoding="utf-8-sig", newline="") as file:
-            totals, elapsed, zero_boundary_segments = estimate(segments, file, corner_speed_scale=scales.corner_speed_scale)
+            totals, elapsed, zero_boundary_segments = estimate(
+                segments, file, corner_speed_scale=scales.corner_speed_scale, match_only=match_labels is not None,
+            )
     else:
         totals, elapsed, zero_boundary_segments = estimate(segments, None, corner_speed_scale=scales.corner_speed_scale)
     return {
@@ -537,7 +568,7 @@ def estimate_program(blocks_path, fallback_tolerance, events_path=None, blocks_o
 
 
 def program_comparison(work_order, key, program, target, tolerance, blocks_out=None, *,
-                       dwell_observations=(), scales=BASELINE_SCALES):
+                       dwell_observations=(), scales=BASELINE_SCALES, match_labels=None):
     """프로그램 한 건의 예측·실측 시간과 매칭 상태를 만든다."""
     raw_id = (program or target)[0]
     process, file_name = raw_id.rsplit("/", 1) if "/" in raw_id else ("", raw_id)
@@ -557,7 +588,8 @@ def program_comparison(work_order, key, program, target, tolerance, blocks_out=N
         if blocks_out is not None:
             blocks_out.parent.mkdir(parents=True, exist_ok=True)
         estimate_row = estimate_program(program[1], tolerance, blocks_out=blocks_out,
-                                        dwell_observations=dwell_observations, scales=scales)
+                                        dwell_observations=dwell_observations, scales=scales,
+                                        match_labels=match_labels)
     except (OSError, ValueError, csv.Error) as error:
         if blocks_out is not None:
             blocks_out.unlink(missing_ok=True)
@@ -670,7 +702,8 @@ def program_weight(program):
 
 
 def run_work_order(analysis_root, output_root, work_order, tolerance, selected_ids, *,
-                   write_block_details=False, process_folder=None, scales=BASELINE_SCALES):
+                   write_block_details=False, process_folder=None, scales=BASELINE_SCALES,
+                   write_match_blocks=False, data_root=None):
     """작업번호의 프로그램 비교표와 작업번호·공정 통계를 생성한다."""
     started = perf_counter()
     programs = find_programs(analysis_root / work_order / "nc data")
@@ -687,7 +720,15 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
             raise ValueError(f"파싱·실측 목록에 없는 프로그램: {', '.join(sorted(unknown))}")
         keys = selected_ids
     ordered_keys = sorted(keys)
-    dwell_observations = observed_dwell_lines(analysis_root, work_order, programs, keys)
+    data_root = data_root or analysis_root.parent / "data"
+    match_labels = {}
+    if write_match_blocks:
+        log_dir = resolve_log_dir(data_root, work_order)
+        review = analysis_root / "targets" / "review" / f"target_review_{work_order}.csv"
+        details = analysis_root / work_order / "validation" / "program_cycle_details.csv"
+        _, cycles = read_selection(work_order, review, details, {k: programs[k] for k in keys if k in programs})
+        match_labels = collect_match_labels(log_dir, work_order, cycles)
+    dwell_observations = observed_dwell_lines(analysis_root, work_order, programs, keys, data_root=data_root)
     weights = {key: program_weight(programs.get(key)) for key in ordered_keys}
     remaining_weight = sum(weights.values())
     completed_weight = 0
@@ -697,6 +738,8 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
     with TemporaryDirectory(dir=parent) as tmp:
         stage = Path(tmp) / "result"
         stage.mkdir()
+        if write_match_blocks:
+            (stage / MATCH_BLOCK_DIR).mkdir()
         rows = []
         for i, key in enumerate(ordered_keys, start=1):
             now = perf_counter()
@@ -708,9 +751,13 @@ def run_work_order(analysis_root, output_root, work_order, tolerance, selected_i
                 eta = format_duration(calculation_seconds * remaining_weight / completed_weight)
             print(f"[{work_order}] {i}/{len(keys)} {key} | 경과 {elapsed} | 예상 남은 시간 {eta}", flush=True)
             program = programs.get(key)
-            blocks_out = stage / "block_details" / f"{program[0]}_bell_blocks.csv" if write_block_details and program else None
+            blocks_out = None
+            if program and (write_block_details or write_match_blocks):
+                folder = MATCH_BLOCK_DIR if write_match_blocks else "block_details"
+                blocks_out = stage / folder / f"{program[0]}_bell_blocks.csv"
             row = program_comparison(work_order, key, program, targets.get(key), tolerance, blocks_out,
-                                     dwell_observations=dwell_observations.get(key, ()), scales=scales)
+                                     dwell_observations=dwell_observations.get(key, ()), scales=scales,
+                                     match_labels=match_labels.pop(key, frozenset()) if write_match_blocks else None)
             rows.append(row)
             weight = weights[key]
             remaining_weight -= weight
@@ -745,14 +792,18 @@ def main():
     source.add_argument("--work-order", nargs="+", metavar="ID", help="계산할 작업번호")
     source.add_argument("--blocks", type=Path, help="단일 프로그램의 *_nc_blocks.csv")
     parser.add_argument("--analysis-root", type=Path, default=ANALYSIS_ROOT)
+    parser.add_argument("--data-root", type=Path, help="작업번호 폴더들이 있는 원본 데이터 경로")
     parser.add_argument("--output-root", type=Path, help="기본값: --analysis-root 아래 bell_test")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--program-id", action="append", help="미리보기할 공정경로/프로그램명, 반복 지정 가능")
     selection.add_argument("--process-folder", help="nc data 기준 공정 폴더 상대경로. 하위 프로그램을 모두 계산")
     parser.add_argument("--events", type=Path, help="단일 프로그램의 이벤트 CSV")
     parser.add_argument("--blocks-out", type=Path, help="단일 프로그램의 상세 블록 CSV")
-    parser.add_argument("--write-block-details", action="store_true",
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--write-block-details", action="store_true",
                         help="작업번호 실행 시 block_details에 프로그램별 상세 블록 CSV 저장")
+    output.add_argument("--write-match-blocks", action="store_true",
+                        help="작업번호 실행 시 match_blocks에 동일 구간 비교용 블록만 저장")
     parser.add_argument("--corner-tolerance-mm", type=float, default=0.0,
                         help="프로그램 공차가 없거나 리셋된 구간의 기본 공차(mm)")
     parser.add_argument("--corner-speed-scale", type=float, default=1.0, help="코너 통과 속도 배율")
@@ -777,10 +828,10 @@ def main():
             run_work_order(args.analysis_root, output_root, work_order, tolerance,
                            {normalize_id(value) for value in args.program_id or ()},
                            write_block_details=args.write_block_details, process_folder=args.process_folder,
-                           scales=scales)
+                           scales=scales, write_match_blocks=args.write_match_blocks, data_root=args.data_root)
         return
-    if args.program_id or args.process_folder is not None or args.write_block_details:
-        parser.error("--program-id, --process-folder, --write-block-details는 --work-order와 함께 사용합니다.")
+    if args.program_id or args.process_folder is not None or args.write_block_details or args.write_match_blocks or args.data_root:
+        parser.error("--program-id, --process-folder, --write-block-details, --write-match-blocks, --data-root는 --work-order와 함께 사용합니다.")
     result = estimate_program(args.blocks, tolerance, args.events, args.blocks_out, scales=scales)
     result.update(
         scope="explicit_linear_xyz_motion", feed_override_percent=100,
