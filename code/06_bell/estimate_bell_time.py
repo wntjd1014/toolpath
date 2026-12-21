@@ -186,7 +186,8 @@ def axis_limit(direction, limits):
     return min(limit / abs(component) for component, limit in zip(direction, limits) if component)
 
 
-def read_segments(path, events, fallback_tolerance, keep_blocks, *, scales=BASELINE_SCALES, match_labels=None):
+def read_segments(path, events, fallback_tolerance, keep_blocks, *, scales=BASELINE_SCALES, match_labels=None,
+                  feed_override_percent=100.0):
     """파싱된 직선 블록을 읽고 같은 이송의 연속 직선을 합친다."""
     segments = []
     skipped = Counter()
@@ -241,7 +242,7 @@ def read_segments(path, events, fallback_tolerance, keep_blocks, *, scales=BASEL
                 continue
             limit = min(PATH_SPEED, axis_limit(direction, AXIS_RAPID_MM_S if rapid else AXIS_FEED_MM_S))
             if not rapid:
-                limit = min(limit, feed_value / 60)
+                limit = min(limit, (feed_value / 60) * (feed_override_percent / 100))
             a, j = min(PATH_A, axis_limit(direction, AXIS_A)), min(PATH_J, axis_limit(direction, AXIS_J))
             a *= scales.acceleration_scale
             j *= scales.jerk_scale
