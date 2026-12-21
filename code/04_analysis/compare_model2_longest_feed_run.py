@@ -107,7 +107,9 @@ def load_inputs(analysis_root, compute_feature=longest_feed_run):
             raise ValueError(f"Model 2 feed-time cache does not match parsed blocks for {key}")
         details = compute_feature(source)
         baseline_minutes = training.cached_feed_time_minutes(entry)
-        if not math.isclose(details["feed_minutes"], baseline_minutes, rel_tol=1e-8, abs_tol=1e-6):
+        if "feed_minutes" in details and not math.isclose(
+            details["feed_minutes"], baseline_minutes, rel_tol=1e-8, abs_tol=1e-6,
+        ):
             raise ValueError(f"Calculated feed time does not match the Model 2 baseline for {key}")
         diagnostics.append({"work_order": key[0], "program_id": key[1], **details})
         feed.append(baseline_minutes)
@@ -138,18 +140,29 @@ def summarize(predictions, features, variant="with_longest_feed_run"):
     }
 
 
-def compare(analysis_root, *, compute_feature=longest_feed_run, feature=FEATURE, variant="with_longest_feed_run"):
+def compare(analysis_root, *, compute_feature=longest_feed_run, feature=FEATURE,
+            variant="with_longest_feed_run", keep_missing=False, report_all_missing=False):
     """같은 프로그램·작업번호 분할에서 기존 모델과 신규 특성 추가 모델을 비교한다."""
     inputs, diagnostics = load_inputs(analysis_root, compute_feature)
-    config, metadata, actual, feed, rapid, _, matrices = inputs
+    config, metadata, actual, feed, rapid, original_splits, matrices = inputs
     features, matrix = matrices["without_process"]
-    selected = [i for i, row in enumerate(diagnostics) if row[feature] is not None]
+    missing_count = sum(row[feature] is None for row in diagnostics)
+    if missing_count == len(diagnostics):
+        if report_all_missing:
+            return {
+                "status": "feature_unavailable", "settings": config, "feature": feature,
+                "missing_feature_rows": missing_count, "program_features": diagnostics,
+            }
+        raise ValueError(f"No programs with calculable {feature}")
+    selected = [i for i, row in enumerate(diagnostics) if keep_missing or row[feature] is not None]
     if len({diagnostics[i]["work_order"] for i in selected}) < 2:
         raise ValueError(f"At least two work orders with calculable {feature} are required")
     matrix = [matrix[i] for i in selected]
     metadata = [{**metadata[i], "work_order": diagnostics[i]["work_order"]} for i in selected]
     actual, feed, rapid = actual[selected], feed[selected], rapid[selected]
-    folds = training.make_validation_folds(metadata, training.PIPELINE_FOLDS, config["seed"], "group-kfold")
+    folds = (original_splits["group-kfold"] if keep_missing else training.make_validation_folds(
+        metadata, training.PIPELINE_FOLDS, config["seed"], "group-kfold",
+    ))
     splits = {"group-kfold": folds}
     config.update(rows=len(actual), cv_mode="group-kfold", folds=len(folds),
                   validation_folds={"group-kfold": len(folds)})
@@ -171,6 +184,7 @@ def compare(analysis_root, *, compute_feature=longest_feed_run, feature=FEATURE,
         for job in sorted({row["work_order"] for row in predictions})
     }
     return {"settings": config, "feature": feature, "excluded_feature_rows": len(diagnostics) - len(selected),
+            "missing_feature_rows": missing_count,
             "overall": summarize(predictions, len(features), variant), "by_work_order": by_order,
             "predictions": predictions, "program_features": diagnostics}
 

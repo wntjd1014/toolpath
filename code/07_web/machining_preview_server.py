@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import math
@@ -17,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote
 from uuid import uuid4
 
 import numpy as np
@@ -29,8 +30,6 @@ WORK_ROOT = Path(os.environ.get(
     "TOOLPATH_WORK_ROOT", Path(__file__).resolve().parents[2]
 )).expanduser().resolve()
 HTML_PATH = Path(__file__).with_name("machining-time-preview.html")
-MODEL_PATH = (WORK_ROOT / "analysis/model2/run_5"
-              / "linear_residual_extra_trees_with_process.pkl")
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 UPLOAD_LOCK = Lock()
 INVALID_PATH_CHARS = re.compile(r'[\x00-\x1f:*?"<>|]')
@@ -51,7 +50,8 @@ from train_model1 import UNKNOWN_PROCESS, normalize_process_name
 from train_model2_linear_residual import predict_model
 from train_model import train_and_save
 from actual_runtime import ACTUAL_FILES, TARGET_FIELDS, actual_paths, build_actual_target, find_actual_folders
-from preview_jobs import JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job, snapshot
+from preview_jobs import (EXPIRY_SECONDS, JOBS, LOCK as JOB_LOCK, WORKER, append_prediction, create_job,
+                          restore_prediction_job, save_prediction_job, snapshot)
 from prediction_history import IDENTIFIER, history_folder, latest_results, read_history, save_prediction, saved_models
 
 # A release keeps its code and model locally and shares the deployment root's operation data.
@@ -60,6 +60,10 @@ OPERATION_ROOT = Path(os.environ.get("TOOLPATH_OPERATION_ROOT") or OPERATION_BAS
 TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(OPERATION_ROOT)
 MODEL_REGISTRY_ROOT = Path(os.environ.get("TOOLPATH_WEB_MODEL_ROOT") or
                            TRAINING_ANALYSIS_ROOT / "web_models").expanduser().resolve()
+DEFAULT_MODEL_VERSION = os.environ.get("TOOLPATH_DEFAULT_MODEL_VERSION", "run_5")
+if not re.fullmatch(IDENTIFIER, DEFAULT_MODEL_VERSION):
+    raise ValueError("TOOLPATH_DEFAULT_MODEL_VERSION에 유효한 모델 버전을 지정하세요.")
+MODEL_PATH = MODEL_REGISTRY_ROOT / "defaults" / DEFAULT_MODEL_VERSION / "linear_residual_extra_trees_with_process.pkl"
 MODEL_FILES = {MODEL_PATH.name, MODEL_PATH.name.replace("_with_process", "_without_process"),
                "metrics.csv", "cv_predictions.csv", "model2_performance_metrics.json"}
 REGISTERED_MODEL_TYPES = {
@@ -194,6 +198,24 @@ def nc_path(encoded_path):
     return path
 
 
+def server_nc_path(work, relative=""):
+    """Resolve a path inside one configured original NC directory."""
+    if not re.fullmatch(IDENTIFIER, work):
+        raise ValueError("작업번호의 NC 원본 폴더를 확인하세요.")
+    if relative and any(part in {"", ".", ".."} or INVALID_PATH_CHARS.search(part)
+                        for part in relative.split("/")):
+        raise ValueError("NC 원본 폴더 안의 경로만 선택할 수 있습니다.")
+    data = (OPERATION_ROOT / "data").resolve()
+    original = data / work / "nc data"
+    root = original.resolve()
+    if root != original or not root.is_dir():
+        raise ValueError("작업번호의 NC 원본 폴더를 확인하세요.")
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("NC 원본 폴더 안의 경로만 선택할 수 있습니다.")
+    return root, path
+
+
 def save_upload(stream, length, destination):
     """Copy exactly one declared file body to disk in bounded chunks."""
     with destination.open("wb") as file:
@@ -235,9 +257,13 @@ def preprocess_upload(stream, length, path):
 
 
 @lru_cache(maxsize=4)
-def load_model(path=None):
+def load_model(path=None, digest=None):
     """Load a Model 2 artifact, restricting types for uploaded models."""
     with (path or MODEL_PATH).open("rb") as file:
+        if digest is not None:
+            if hashlib.file_digest(file, "sha256").hexdigest() != digest:
+                raise ValueError("예측 모델이 변경되었습니다. 이전 모델을 복원하거나 새 예측을 시작하세요.")
+            file.seek(0)
         if path is not None and path.is_relative_to((MODEL_REGISTRY_ROOT / "registered").resolve()):
             return RegisteredModelUnpickler(file).load()
         return pickle.load(file)
@@ -355,6 +381,25 @@ def packaged_training_features(analysis, reference, baseline):
     entries = reference_rows(reference)
     if baseline != {key:minutes for key, minutes, _ in entries}:
         raise ValueError("기준 모델의 학습 목록이 일치하지 않습니다.")
+    snapshot_path = reference.with_name("training_data.csv")
+    if snapshot_path.is_file():
+        _, rows = training.load_training_datasets([snapshot_path], training.PIPELINE_TARGET)
+        snapshot_rows = {}
+        for row in rows:
+            key = row["_work_order"].strip().upper(), normalize_program_id(row["program_id"])
+            if key in snapshot_rows:
+                raise ValueError(f"{snapshot_path}: 프로그램 ID가 중복됩니다. {key}")
+            validate_features(snapshot_path, row)
+            snapshot_rows[key] = row
+        if snapshot_rows.keys() != baseline.keys():
+            raise ValueError(f"{snapshot_path}: 기준 모델의 학습 목록과 일치하지 않습니다.")
+        packaged = {}
+        for key, minutes, feed in entries:
+            row = snapshot_rows[key]
+            if to_float(row[training.PIPELINE_TARGET]) != minutes or to_float(row[TIME_FEATURE]) != feed:
+                raise ValueError(f"{snapshot_path}: 기준 모델의 실측 시간 또는 이송 시간이 다릅니다. {key}")
+            packaged[key] = (row, feed)
+        return packaged, [snapshot_path]
     result, sources = {}, []
     for work in sorted({key[0] for key in baseline}):
         path = analysis / "work_orders" / work / "training_data.csv"
@@ -387,7 +432,7 @@ def packaged_training_features(analysis, reference, baseline):
             actual = to_float(row[training.PIPELINE_TARGET])
             cached_feed = to_float(row[TIME_FEATURE])
             if actual != minutes or cached_feed is None or not math.isclose(cached_feed, feed, rel_tol=1e-9, abs_tol=1e-8):
-                raise ValueError(f"{path}: 기준 모델의 실측 시간 또는 이송 시간과 일치하지 않습니다. {program}")
+                continue
             folder, _, name = program.rpartition("/")
             row = {**row, "_work_order":work, "program_id":program, "program_file":name, "process_folder":folder}
             validate_features(path, row)
@@ -397,11 +442,27 @@ def packaged_training_features(analysis, reference, baseline):
     return result, sources
 
 
-def save_work_order_training_data(folder, work, metadata, actual, feed, matrix):
-    """Merge the trained rows for this work order and publish three consistent CSVs."""
-    feature_fields = ("work_order", "program_id", "program_file", "process_folder",
-                      *training.PIPELINE_FEATURES, TIME_FEATURE)
-    data_fields = (*feature_fields, training.PIPELINE_TARGET)
+TRAINING_FEATURE_FIELDS = ("work_order", "program_id", "program_file", "process_folder",
+                           *training.PIPELINE_FEATURES, TIME_FEATURE)
+TRAINING_DATA_FIELDS = (*TRAINING_FEATURE_FIELDS, training.PIPELINE_TARGET)
+
+
+def trained_rows(metadata, actual, feed, matrix):
+    """Capture the inputs and targets used by the completed training run."""
+    fields, values = matrix
+    feature_indices = {field: fields.index(field) for field in training.PIPELINE_FEATURES}
+    return [
+        {**row, "work_order":row["work_order"].strip().upper(),
+         "program_id":normalize_program_id(row["program_id"]), TIME_FEATURE:float(feed_minutes),
+         **{field:features[index] for field, index in feature_indices.items()},
+         training.PIPELINE_TARGET:float(minutes)}
+        for row, minutes, feed_minutes, features in zip(metadata, actual, feed, values, strict=True)
+    ]
+
+
+def stage_work_order_training_data(staged, folder, work, trained, applied):
+    """Prepare three consistent work-order CSVs for publication."""
+    data_fields = TRAINING_DATA_FIELDS
     rows = {}
     existing = folder / "training_data.csv"
     if existing.is_file():
@@ -416,48 +477,22 @@ def save_work_order_training_data(folder, work, metadata, actual, feed, matrix):
                 raise ValueError(f"{existing}: 작업번호가 다르거나 프로그램 ID가 중복됩니다. {program}")
             rows[program] = row
 
-    fields, values = matrix
-    feature_indices = {field: fields.index(field) for field in training.PIPELINE_FEATURES}
-    for row, minutes, feed_minutes, features in zip(metadata, actual, feed, values, strict=True):
-        if row["work_order"].strip().upper() != work:
+    trained = {row["program_id"]: row for row in trained if row["work_order"] == work}
+    for program, row in trained.items():
+        if existing.is_file() and (work, program) not in applied:
             continue
-        program = normalize_program_id(row["program_id"])
-        rows[program] = {
-            **rows.get(program, {}), **row, "work_order":work, "program_id":program, TIME_FEATURE:float(feed_minutes),
-            **{field:features[index] for field, index in feature_indices.items()},
-            training.PIPELINE_TARGET:float(minutes),
-        }
+        alias = program.removeprefix("force/") if program.startswith("force/") else f"force/{program}"
+        if program not in rows and alias not in trained and applied.get((work, program), {}).get("actual_program_id") == alias:
+            rows[program] = rows.pop(alias, {})
+        rows[program] = {**rows.get(program, {}), **row}
 
-    files = {"nc_program_features.csv":feature_fields, "program_target.csv":TARGET_FIELDS,
+    files = {"nc_program_features.csv":TRAINING_FEATURE_FIELDS, "program_target.csv":TARGET_FIELDS,
              "training_data.csv":data_fields}
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".training-data-", dir=folder.parent) as temporary:
-        staged = Path(temporary) / "data"
-        staged.mkdir()
-        for name, columns in files.items():
-            training.write_csv(staged / name, columns,
-                               ({field:rows[key].get(field, "") for field in columns} for key in sorted(rows)))
-        if not folder.exists():
-            staged.rename(folder)
-            return
-
-        backups = Path(temporary) / "backups"
-        backups.mkdir()
-        for name in files:
-            if (folder / name).exists():
-                shutil.copyfile(folder / name, backups / name)
-        published = []
-        try:
-            for name in files:
-                (staged / name).replace(folder / name)
-                published.append(name)
-        except OSError:
-            for name in reversed(published):
-                if (backups / name).exists():
-                    (backups / name).replace(folder / name)
-                else:
-                    (folder / name).unlink()
-            raise
+    staged.mkdir()
+    for name, columns in files.items():
+        training.write_csv(staged / name, columns,
+                           ({field:rows[key].get(field, "") for field in columns} for key in sorted(rows)))
+    return list(files)
 
 
 def compare_validation(reference, metrics):
@@ -523,14 +558,17 @@ def actual_with_manual_entries(work, result, entries):
     if not entries and result is None:
         return None
     if result is None:
-        try:
-            existing = [key[1] for key, _, _ in reference_rows(MODEL_PATH.with_name("cv_predictions.csv"))
-                        if key[0] == work.upper()]
-        except (OSError, ValueError, KeyError, csv.Error):
-            existing = None
-        result = {"work_order": work.upper(), "targets": [], "reviews": [], "existing_training_ids": existing,
+        result = {"work_order": work.upper(), "targets": [], "reviews": [],
                   "nc_program_ids": [], "filename": f"program_target_{work.upper()}.csv"}
     result = dict(result)
+    if entries and not isinstance(result.get("existing_training_ids"), list):
+        try:
+            reference = reference_rows(MODEL_PATH.with_name("cv_predictions.csv"))
+            if len(reference) != load_model()["rows"]:
+                raise ValueError("Model training keys do not match the loaded model")
+            result["existing_training_ids"] = [key[1] for key, _, _ in reference if key[0] == work.upper()]
+        except (OSError, ValueError, KeyError, csv.Error):
+            result["existing_training_ids"] = None
     targets = {normalize_program_id(row["program_id"]): {**row, "actual_source": "log"} for row in result["targets"]}
     log_targets = list(targets.values())
     for program, entry in entries.items():
@@ -555,6 +593,58 @@ def work_time_inputs(work):
         result = None
     return {"operator_estimates": list(time_input_rows(work, "operator_estimates").values()),
             "actual": actual_with_manual_entries(work, result, time_input_rows(work, "manual_actuals"))}
+
+
+def training_target_changes(work, ids, baseline, live_result):
+    """Compare saved actuals with baseline targets and append requested new programs."""
+    changes = {}
+    for item_work in sorted({work, *(key[0] for key in baseline)}):
+        try:
+            result = load_actual_result(item_work)
+        except FileNotFoundError:
+            result = live_result if item_work == work else None
+        entries = time_input_rows(item_work, "manual_actuals")
+        confirmed = {normalize_program_id(row["program_id"]): (row["run_minutes_total"], "log")
+                     for row in (result or {}).get("targets", [])}
+        for program, entry in entries.items():
+            if entry["status"] == "confirmed" and entry["selected_source"] == "manual":
+                confirmed[program] = (entry["minutes"], "manual")
+        aliases = {}
+        for program in confirmed:
+            aliases.setdefault(program.removeprefix("force/"), []).append(program)
+        existing = {program: minutes for (job, program), minutes in baseline.items() if job == item_work}
+        existing_aliases = {}
+        for program in existing:
+            existing_aliases.setdefault(program.removeprefix("force/"), []).append(program)
+        pairs = []
+        for program, before in existing.items():
+            alias = program.removeprefix("force/")
+            matches = aliases.get(alias, [])
+            if program in confirmed:
+                pairs.append((program, program, before))
+            elif len(matches) == 1 and len(existing_aliases[alias]) == 1:
+                pairs.append((program, matches[0], before))
+        if item_work == work:
+            for program in sorted(ids):
+                alias = program.removeprefix("force/")
+                if program in existing or (alias in existing_aliases and len(aliases.get(alias, ())) == 1):
+                    continue
+                if program not in confirmed:
+                    raise ValueError(f"확정된 실측값이 없습니다. {program}")
+                pairs.append((program, program, None))
+        for program, actual_program, before in pairs:
+            value, source = confirmed[actual_program]
+            after = float(value)
+            if not math.isfinite(after) or after <= 0:
+                raise ValueError(f"확정 실측 시간이 올바르지 않습니다. {item_work}/{actual_program}")
+            if before is not None and math.isclose(before, after, rel_tol=0, abs_tol=1e-8):
+                continue
+            entry = entries.get(actual_program, {})
+            reason = entry.get("reason", "") if entry.get("status") == "confirmed" else ""
+            changes[item_work, program] = {"work_order":item_work, "program_id":program, "actual_program_id":actual_program,
+                                           "before_minutes":before, "after_minutes":after,
+                                           "source":source, "reason":reason}
+    return dict(sorted(changes.items()))
 
 
 def training_history_folder(work):
@@ -632,18 +722,20 @@ def read_training_status(path, *, include_result=False):
     return record
 
 
-def train_job(job, targets, baseline, reference):
+def train_job(job, changes, baseline, reference):
     """Fit a separate candidate on the saved targets plus selected reviewed rows."""
     analysis = TRAINING_ANALYSIS_ROOT
     with JOB_LOCK:
         job.update(state="running", started=time.time(), current="특성 확인 및 모델 학습")
     try:
+        applied = {(row["work_order"], row["program_id"]): row for row in changes}
+        targets = {key: row["after_minutes"] for key, row in applied.items()}
         confirmed = {**baseline, **targets}
         jobs = sorted({work for work, _ in confirmed})
         packaged, sources = packaged_training_features(analysis, reference, baseline)
         fallback = saved_training_features(analysis, reference, baseline) if len(packaged) < len(baseline) else {}
         inputs = prepare_cached_run(OPERATION_ROOT, analysis, jobs, FEATURE_CACHE_PATH, confirmed_targets=confirmed,
-                                    saved_baseline=fallback, baseline_keys=baseline, packaged_baseline=packaged)
+                                    saved_baseline=fallback, baseline_keys=confirmed, packaged_baseline=packaged)
         inputs[0]["datasets"] = [str(path) for path in sources]
         inputs[0]["reference_run"] = str(reference)
         inputs[0]["additional_targets"] = [{"work_order": work, "program_id": pid, "run_minutes_total": minutes}
@@ -656,9 +748,18 @@ def train_job(job, targets, baseline, reference):
             job["candidate_version"] = output.name
             save_training_status(job)
         output.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix=".training-", dir=output.parent) as temporary:
+        work_root = data_folder.parent
+        work_root.mkdir(parents=True, exist_ok=True)
+        with (TemporaryDirectory(prefix=".training-", dir=output.parent) as temporary,
+              TemporaryDirectory(prefix=".training-data-", dir=work_root) as work_temporary):
             staged = Path(temporary) / output.name
             train_and_save(staged, *inputs)
+            cohort = trained_rows(metadata, actual, feed, matrices["with_process"])
+            if {(row["work_order"], row["program_id"]): row[training.PIPELINE_TARGET] for row in cohort} != confirmed:
+                raise ValueError("저장할 학습 데이터의 실측 시간이 검토한 값과 일치하지 않습니다.")
+            training.write_csv(staged / "training_data.csv", TRAINING_DATA_FIELDS,
+                               ({field:row[field] for field in TRAINING_DATA_FIELDS} for row in cohort))
+            training.write_csv(staged / "target_changes.csv", tuple(changes[0]), changes)
             metrics = training.read_csv(staged / "metrics.csv")
             comparison = compare_validation(reference, metrics)
             registered_model(staged)
@@ -667,8 +768,30 @@ def train_job(job, targets, baseline, reference):
             (staged / "training_result.json").write_text(
                 json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
             )
-            save_work_order_training_data(data_folder, work, metadata, actual, feed, matrices["with_process"])
-            staged.rename(output)
+            replacements = []
+            for changed_work in sorted({key[0] for key in applied}):
+                folder = history_folder(analysis, changed_work).parent
+                work_stage = Path(work_temporary) / changed_work
+                for name in stage_work_order_training_data(work_stage, folder, changed_work, cohort, applied):
+                    destination = folder / name
+                    backup = work_stage / (name + ".backup")
+                    if destination.is_file():
+                        shutil.copy2(destination, backup)
+                    replacements.append((work_stage / name, destination, backup))
+            published = []
+            try:
+                for source, destination, backup in replacements:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    source.replace(destination)
+                    published.append((destination, backup))
+                staged.rename(output)
+            except OSError:
+                for destination, backup in reversed(published):
+                    if backup.exists():
+                        backup.replace(destination)
+                    else:
+                        destination.unlink(missing_ok=True)
+                raise
         with JOB_LOCK:
             job.update(state="done", result=result, succeeded=1, processed=1)
     except Exception as exc:
@@ -698,6 +821,41 @@ def candidate_output(metadata):
     ]
     jobs = {row["work_order"].strip().upper() for row in metadata}
     return root / f"model_jobs_{len(jobs)}_programs_{len(metadata)}_run_{max(numbers, default=0)+1}"
+
+
+def model_digest(path):
+    """Identify the model bytes used at the start of a resumable run."""
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def read_prediction_job(folder):
+    """Rebuild run progress from the manifest and complete history lines."""
+    info = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+    history = history_folder(TRAINING_ANALYSIS_ROOT, info["work_order"], info["model_version"])
+    records = read_history(history) if (history / "prediction_history.jsonl").is_file() else []
+    return restore_prediction_job(folder, records)
+
+
+def restore_prediction_jobs(staging_root):
+    """Find unfinished runs for this server port without scheduling them."""
+    for folder in staging_root.glob("*"):
+        if not re.fullmatch(r"[a-f0-9]{32}", folder.name) or folder.resolve() != folder or not folder.is_dir():
+            continue
+        manifest = folder / "job.json"
+        if not manifest.is_file():
+            if time.time() - folder.stat().st_mtime > EXPIRY_SECONDS:
+                shutil.rmtree(folder)
+            continue
+        try:
+            job = read_prediction_job(folder)
+            if job["state"] == "done" and (all(row["state"] == "included" for row in job["files"])
+                                           or time.time() - job["updated"] > EXPIRY_SECONDS):
+                job["temp"].cleanup()
+            else:
+                JOBS[job["id"]] = job
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+            print(f"Could not restore prediction job {folder.name}: {error}", file=sys.stderr, flush=True)
 
 
 def run_job(job, indices):
@@ -742,15 +900,17 @@ def run_job(job, indices):
                     ]
                 except (OSError, ValueError, KeyError, csv.Error):
                     result["existing_training_ids"] = None
-                save_actual_result(result)
                 with JOB_LOCK:
+                    save_actual_result(result)
                     job.update(result=result, processed=1, succeeded=1)
             else:
                 model_path = prediction_model_path(job.get("model_id", ""))
                 model_version = model_path.parent.name
-                model = load_model(model_path) if job.get("model_id") else load_model()
+                if model_version != job["model_version"] or model_digest(model_path) != job["model_digest"]:
+                    raise ValueError("예측 모델이 변경되었습니다. 이전 모델을 복원하거나 새 예측을 시작하세요.")
+                model = load_model(model_path, job["model_digest"])
                 cache = read_program_index(FEATURE_CACHE_PATH) if FEATURE_CACHE_PATH.exists() else {}
-                run_id = uuid4().hex
+                run_id = job["run_id"]
                 for index in indices:
                     row = job["files"][index]
                     started = time.time()
@@ -788,10 +948,22 @@ def run_job(job, indices):
             print(f"Queued job failed: {exc!r}", file=sys.stderr, flush=True)
             with JOB_LOCK:
                 job["error"] = str(exc) if isinstance(exc, ValueError) else "전처리에 실패했습니다. 서버 로그를 확인하세요."
+                if job["kind"] == "prediction":
+                    try:
+                        recovered = read_prediction_job(root)
+                        job.update(files=recovered["files"], processed=recovered["processed"],
+                                   succeeded=recovered["succeeded"], remaining_bytes=recovered["remaining_bytes"])
+                    except (OSError, ValueError, KeyError, TypeError, IndexError):
+                        pass
         finally:
             with JOB_LOCK:
                 now = time.time()
-                job.update(state="failed" if job["error"] else "done", current="", finished=now, updated=now)
+                state = "done"
+                if job["error"]:
+                    state = "failed"
+                    if job["kind"] == "prediction":
+                        state = "interrupted" if job["processed"] < job["count"] else "done"
+                job.update(state=state, current="", finished=now, updated=now)
                 job.pop("append_start", None)
                 if job["kind"] in {"actual", "model"} or all(row["state"] == "included" for row in job["files"]):
                     temp, job["temp"] = job["temp"], None
@@ -807,6 +979,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         """Serve the preview page or report the model used for prediction."""
         route = self.path.partition("?")[0]
+        if route == "/api/nc-browser":
+            self.browse_nc()
+            return
         time_lookup = re.fullmatch(rf"/api/time-inputs/({IDENTIFIER})", route)
         if time_lookup:
             try:
@@ -864,7 +1039,13 @@ class PreviewHandler(BaseHTTPRequestHandler):
                             time_input_path(path.name, kind).is_file() for kind in TIME_INPUT_FIELDS
                         ):
                             work_orders.append(path.name)
-                    result = {"work_orders":work_orders, "prediction_work_orders":prediction_work_orders}
+                    with JOB_LOCK:
+                        interrupted = [{"id":job["id"], "work_order":job["work_order"], "model_id":job["model_id"],
+                                        "model_version":job["model_version"], "processed":job["processed"],
+                                        "count":job["count"], "updated":job["updated"]}
+                                       for job in JOBS.values() if job["state"] == "interrupted"]
+                    result = {"work_orders":work_orders, "prediction_work_orders":prediction_work_orders,
+                              "interrupted_predictions":interrupted}
                 self.send_json(200, result)
             except FileNotFoundError:
                 self.send_json(404, {"error":"저장된 예측 결과가 없습니다."})
@@ -921,6 +1102,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
                         continue
                     models.append({**info, "kind":kind})
             self.send_json(200, {"models":models, "root":str(MODEL_REGISTRY_ROOT),
+                                 "default_model_folder":str(MODEL_PATH.parent),
                                  "nc_root":str(OPERATION_ROOT / "data"), "analysis_root":str(TRAINING_ANALYSIS_ROOT),
                                  "feature_cache":str(FEATURE_CACHE_PATH)})
             return
@@ -967,6 +1149,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         """Read an NC file body and return the Model 2 prediction as JSON."""
         route = self.path.partition("?")[0]
+        original = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/source/([0-9]{1,4})", route)
+        if original:
+            self.handle_job_action(original[1], original[2], server_source=True)
+            return
         time_update = re.fullmatch(rf"/api/time-inputs/({IDENTIFIER})", route)
         if time_update:
             self.save_time_input(time_update[1])
@@ -974,8 +1160,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if route == "/api/work-order":
             self.identify_work_order()
             return
-        if route == "/api/training":
-            self.start_training()
+        if route in {"/api/training", "/api/training/review"}:
+            self.start_training(review=route.endswith("/review"))
             return
         if route == "/api/actual-folders/start":
             self.start_server_actual()
@@ -987,7 +1173,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         if append:
             self.create_browser_job(append[1])
             return
-        action = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(start|retry|[0-9]{1,4})", route)
+        action = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(start|retry|resume|[0-9]{1,4})", route)
         if action:
             self.handle_job_action(*action.groups())
             return
@@ -1061,6 +1247,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
 
     def save_time_input(self, work):
         """Validate and save one estimate or actual time."""
+        manual_path = None
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 8192:
@@ -1094,6 +1281,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
                                  status="draft" if selection == "draft" else "confirmed",
                                  selected_source="" if selection == "draft" else selection)
                 path = time_input_path(work, kind)
+                if kind == "manual_actuals":
+                    manual_path = path
                 rows = time_input_rows(work, kind)
                 rows[program] = entry
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -1109,10 +1298,18 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.send_json(408, {"error": "시간 입력 전송 시간이 초과됐습니다."})
         except (OSError, csv.Error) as error:
             self.log_error("Time input save failed: %r", error)
+            if manual_path is not None and isinstance(error, OSError):
+                winerror = getattr(error, "winerror", None)
+                if winerror in {32, 33}:
+                    self.send_json(409, {"error": f"{manual_path.name} 파일이 열려 있습니다. Excel 등에서 닫은 뒤 다시 저장하세요.\n경로 {manual_path}"})
+                    return
+                if isinstance(error, PermissionError) and manual_path.is_file():
+                    self.send_json(403, {"error": f"{manual_path.name} 파일에 저장할 수 없습니다. Excel에서 열려 있으면 닫아 주세요.\n경로 {manual_path}"})
+                    return
             self.send_json(500, {"error": "시간 입력을 저장하지 못했습니다."})
 
-    def start_training(self):
-        """Queue training from server-confirmed targets chosen in the comparison session."""
+    def start_training(self, *, review):
+        """Review target changes and queue only the changes approved by the operator."""
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 1024 * 1024:
@@ -1132,30 +1329,35 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 baseline = {key: minutes for key, minutes, _ in reference_rows(reference)}
                 if len(baseline) != load_model()["rows"]:
                     raise ValueError("운영 모델의 학습 목록을 확인할 수 없습니다.")
-            if not isinstance(ids, list) or not ids or any(not isinstance(item, str) for item in ids):
+            if not isinstance(ids, list) or any(not isinstance(item, str) for item in ids):
                 raise ValueError("학습 후보를 선택하세요.")
+            work = data["work_order"].strip().upper()
+            training_history_folder(work)
             with JOB_LOCK:
                 actual = JOBS.get(data.get("actual_job_id"))
-                work = data.get("work_order", "")
                 live_result = None
                 if actual and actual["kind"] == "actual" and actual["state"] == "done":
-                    work = actual["work_order"]
+                    if actual["work_order"].upper() != work:
+                        raise ValueError("실측 결과의 작업번호가 일치하지 않습니다.")
                     live_result = actual["result"]
-                try:
-                    result = load_actual_result(work)
-                except FileNotFoundError:
-                    result = live_result
-                result = actual_with_manual_entries(work, result, time_input_rows(work, "manual_actuals"))
-                if not result or not result["targets"]:
-                    raise ValueError("확정된 실측 결과를 먼저 불러오세요.")
-                work = result["work_order"]
-                existing = {program for job, program in baseline if job == work.upper()}
-                confirmed = {normalize_program_id(row["program_id"]): float(row["run_minutes_total"])
-                             for row in result["targets"]}
-                keys = {normalize_program_id(item) for item in ids}
-                if not keys.issubset(confirmed) or keys.intersection(existing):
-                    raise ValueError("신규 확정 실측 프로그램만 선택하세요.")
-                work = work.upper()
+                changes = training_target_changes(work, {normalize_program_id(item) for item in ids}, baseline, live_result)
+                review_data = [work, str(reference), sorted(baseline.items()), list(changes.values())]
+                token = hashlib.sha256(json.dumps(review_data, ensure_ascii=False).encode("utf-8")).hexdigest()
+                if review:
+                    self.send_json(200, {"token":token, "changes":list(changes.values())})
+                    return
+                if data.get("review_token") != token:
+                    self.send_json(409, {"error":"검토 후 실측값 또는 기준 모델이 변경되었습니다. 학습 데이터를 다시 검토하세요."})
+                    return
+                selected = data["selected_changes"]
+                if not isinstance(selected, list) or not selected or any(
+                    not isinstance(key, list) or len(key) != 2 or any(not isinstance(part, str) for part in key)
+                    for key in selected
+                ):
+                    raise ValueError("반영할 프로그램을 선택하세요.")
+                keys = {tuple(key) for key in selected}
+                if not keys <= changes.keys():
+                    raise ValueError("검토 목록에 있는 프로그램만 선택하세요.")
                 if any(job["kind"] == "training" and job["work_order"] == work and job["state"] in {"queued", "running"}
                        for job in JOBS.values()):
                     self.send_json(409, {"error":"이 작업번호의 추가 학습이 이미 진행 중입니다."})
@@ -1172,9 +1374,9 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     job["temp"].cleanup()
                     self.send_json(500, {"error":"학습 실행 기록을 저장하지 못했습니다."})
                     return
-                WORKER.submit(train_job, job, {(work.upper(), key): confirmed[key] for key in keys}, baseline, reference)
+                WORKER.submit(train_job, job, [changes[key] for key in sorted(keys)], baseline, reference)
                 self.send_json(202, snapshot(job))
-        except (ValueError, TypeError, KeyError) as exc:
+        except (ValueError, TypeError, KeyError, AttributeError, csv.Error) as exc:
             self.send_json(400, {"error": str(exc)})
         except TimeoutError:
             self.send_json(408, {"error": "학습 요청 시간이 초과됐습니다."})
@@ -1233,7 +1435,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if kind == "model":
                 names = {file["path"] for file in files}
                 required = MODEL_FILES - {MODEL_PATH.name.replace("_with_process", "_without_process")}
-                if not required <= names or not names <= MODEL_FILES | {"config.json"}:
+                if not required <= names or not names <= MODEL_FILES | {"config.json", "training_data.csv", "target_changes.csv"}:
                     raise ValueError("모델 폴더의 필수 파일을 확인하세요.")
                 if work.casefold() == MODEL_PATH.parent.name.casefold():
                     raise ValueError("운영 모델 이름은 등록할 수 없습니다.")
@@ -1276,13 +1478,54 @@ class PreviewHandler(BaseHTTPRequestHandler):
                     return
             self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다. 관리자에게 문의하세요."})
             return
-        job = create_job(work, kind, rows, model_id=model_id, model_version=model_version)
+        try:
+            job = create_job(work, kind, rows, model_id=model_id, model_version=model_version,
+                             staging_root=self.server.prediction_staging_root if kind == "prediction" else None)
+        except OSError as error:
+            self.log_error("Prediction staging unavailable: %r", error)
+            self.send_json(500, {"error":"예측 파일을 저장할 작업 공간을 만들 수 없습니다."})
+            return
         if job is None:
             self.send_json(503, {"error": "서버 작업 보관 한도에 도달했습니다. 관리자에게 문의하세요."})
         else:
             self.send_json(201, snapshot(job))
 
-    def handle_job_action(self, job_id, action):
+    def browse_nc(self):
+        """List one NC directory or return the manifest of a selected folder."""
+        params = parse_qs(self.path.partition("?")[2])
+        work = params.get("work", [""])[0]
+        relative = params.get("path", [""])[0]
+        bundle = params.get("bundle") == ["1"]
+        try:
+            if not work:
+                data = (OPERATION_ROOT / "data").resolve()
+                entries = [{"name":entry.name, "directory":True} for entry in sorted(data.iterdir()) if
+                           re.fullmatch(IDENTIFIER, entry.name) and (entry / "nc data").is_dir()
+                           and (entry / "nc data").resolve() == entry / "nc data"] if data.is_dir() else []
+                self.send_json(200, {"entries":entries})
+                return
+            root, folder = server_nc_path(work, relative)
+            if not folder.is_dir():
+                raise ValueError("NC 폴더를 찾을 수 없습니다.")
+            entries = []
+            for entry in sorted(folder.rglob("*") if bundle else folder.iterdir()):
+                if not entry.resolve().is_relative_to(root):
+                    continue
+                path = entry.relative_to(root).as_posix()
+                if entry.is_dir():
+                    if not bundle:
+                        entries.append({"name":entry.name, "path":path, "directory":True})
+                elif entry.suffix.casefold() == ".h" and entry.is_file():
+                    nc_path(quote(path))
+                    entries.append({"name":entry.name, "path":path, "directory":False, "size":entry.stat().st_size})
+                    if bundle and len(entries) > 2000:
+                        raise ValueError("하위 폴더를 선택하세요. 한 작업에 최대 2,000개 파일을 등록할 수 있습니다.")
+            self.send_json(200, {"entries":entries})
+        except (OSError, ValueError):
+            self.send_json(422, {"error":"NC 폴더 또는 파일을 확인하세요."} if not bundle else
+                           {"error":"선택한 NC 폴더를 읽을 수 없거나 파일 수가 한도(2,000개)를 초과했습니다."})
+
+    def handle_job_action(self, job_id, action, *, server_source=False):
         """Stage one body or submit a completed upload to the single worker."""
         with JOB_LOCK:
             job = JOBS.get(job_id)
@@ -1290,22 +1533,45 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 self.send_json(404, {"error": "서버 작업 기록을 찾지 못했습니다."})
                 return
             rows = job["files"]
-            if action in {"start", "retry"}:
+            if action in {"start", "retry", "resume"}:
                 if action == "start":
                     indices = list(range(job.get("append_start", 0), len(rows)))
                     if job["state"] != "uploading" or not job["received"].issuperset(indices):
                         indices = []
-                else:
+                elif action == "retry":
                     indices = [i for i, row in enumerate(rows) if row["state"] == "failed"] if job["state"] == "done" else []
+                else:
+                    indices = [i for i in job["run_indices"] if rows[i]["state"] == "pending"] if job["state"] == "interrupted" else []
                 if not indices:
                     self.send_json(409, {"error": "파일 업로드 완료 또는 이전 처리 결과를 확인하세요."})
                     return
-                for index in indices:
-                    rows[index].update(state="pending", reason="")
-                job.update(state="queued", count=len(indices) if job["kind"] == "prediction" else 1,
-                           started=None, finished=None, processed=0, succeeded=0, success_seconds=0,
-                           success_bytes=0, remaining_bytes=sum(rows[i]["size"] for i in indices), file_started=None,
-                           progress=None)
+                if job["kind"] == "prediction":
+                    stage = Path(job["temp"].name)
+                    try:
+                        for index in indices:
+                            source = stage / str(index)
+                            if source.resolve() != source or not source.is_file() or source.stat().st_size != rows[index]["size"]:
+                                raise ValueError("보관한 NC 파일을 사용할 수 없습니다. 원본을 다시 선택하세요.")
+                        model_path = prediction_model_path(job["model_id"])
+                        digest = model_digest(model_path)
+                        if model_path.parent.name != job["model_version"] or (action == "resume" and digest != job["model_digest"]):
+                            raise ValueError("예측 모델이 변경되었습니다. 이전 모델을 복원하거나 새 예측을 시작하세요.")
+                        if action != "resume":
+                            manifest_rows = [dict(row) for row in rows]
+                            for index in indices:
+                                manifest_rows[index].update(state="pending", reason="", seconds=None)
+                            manifest = dict(job, files=manifest_rows, run_id=uuid4().hex, run_indices=indices,
+                                            model_digest=digest, updated=time.time())
+                            save_prediction_job(manifest)
+                            job.update(manifest)
+                    except (OSError, ValueError) as error:
+                        self.send_json(409, {"error":str(error) if isinstance(error, ValueError) else "예측 실행 정보를 저장하지 못했습니다."})
+                        return
+                if action != "resume":
+                    job.update(count=len(indices) if job["kind"] == "prediction" else 1, processed=0, succeeded=0,
+                               success_seconds=0, success_bytes=0)
+                job.update(state="queued", started=None, finished=None,
+                           remaining_bytes=sum(rows[i]["size"] for i in indices), file_started=None, progress=None, error="")
                 WORKER.submit(run_job, job, indices)
                 self.send_json(202, snapshot(job))
                 return
@@ -1313,10 +1579,16 @@ class PreviewHandler(BaseHTTPRequestHandler):
             if job["state"] != "uploading" or index >= len(rows) or index in job["receiving"] or index in job["received"]:
                 self.send_json(409, {"error": "이미 전송했거나 유효하지 않은 파일입니다."})
                 return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                length = 0
+            if server_source:
+                if job["kind"] != "prediction":
+                    self.send_json(400, {"error":"예측 작업의 NC 원본만 지정할 수 있습니다."})
+                    return
+                length = rows[index]["size"]
+            else:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = 0
             if length != rows[index]["size"]:
                 self.send_json(400, {"error": "선택한 파일과 전송 크기가 일치하지 않습니다."})
                 return
@@ -1324,11 +1596,29 @@ class PreviewHandler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(30)
             dest = Path(job["temp"].name) / (rows[index]["path"] if job["kind"] in {"actual", "model"} else str(index))
-            save_upload(self.rfile, length, dest)
+            pending = dest.with_name(dest.name + ".upload") if job["kind"] == "prediction" else dest
+            try:
+                if server_source:
+                    _, original = server_nc_path(job["work_order"], rows[index]["path"])
+                    if not original.is_file() or original.suffix.casefold() != ".h":
+                        raise ValueError("NC 원본을 찾을 수 없습니다.")
+                    with original.open("rb") as source:
+                        if os.fstat(source.fileno()).st_size != length:
+                            raise ValueError("NC 원본 크기가 변경되었습니다.")
+                        save_upload(source, length, pending)
+                else:
+                    save_upload(self.rfile, length, pending)
+                if pending != dest:
+                    pending.replace(dest)
+            finally:
+                if pending != dest:
+                    pending.unlink(missing_ok=True)
             with JOB_LOCK:
                 job["received"].add(index)
         except (TimeoutError, ValueError, OSError):
-            self.send_json(400, {"error": "파일 전송을 완료하지 못했습니다. 같은 파일을 다시 선택하세요."})
+            message = ("NC 원본 파일을 읽을 수 없거나 선택 이후 변경되었습니다. 파일을 다시 선택하세요."
+                       if server_source else "파일 전송을 완료하지 못했습니다. 같은 파일을 다시 선택하세요.")
+            self.send_json(400, {"error":message})
             return
         finally:
             with JOB_LOCK:
@@ -1365,7 +1655,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 for name, size in zip(ACTUAL_FILES, lengths):
                     save_upload(self.rfile, size, root / name)
                 result = build_actual_target(OPERATION_ROOT, work_order, root, code_root=WORK_ROOT / "code")
-                save_actual_result(result)
+                with JOB_LOCK:
+                    save_actual_result(result)
         except TimeoutError:
             self.send_json(408, {"error": "파일 전송 시간이 초과됐습니다."})
         except ValueError as exc:
@@ -1407,8 +1698,17 @@ def main():
         parser.error("--port must be between 1 and 65535")
     if not HTML_PATH.is_file():
         raise SystemExit(f"HTML 파일을 찾을 수 없습니다: {HTML_PATH}")
+    for name in sorted(MODEL_FILES - {MODEL_PATH.name.replace("_with_process", "_without_process")}):
+        path = MODEL_PATH.with_name(name)
+        if not path.is_file():
+            raise SystemExit(f"기본 모델 파일을 찾을 수 없습니다: {path}")
 
     with ThreadingHTTPServer((HOST, args.port), PreviewHandler) as server:
+        staging_base = TRAINING_ANALYSIS_ROOT / "prediction_jobs"
+        server.prediction_staging_root = staging_base / str(args.port)
+        if server.prediction_staging_root.resolve() != server.prediction_staging_root:
+            raise SystemExit("예측 작업 저장 경로가 올바르지 않습니다.")
+        restore_prediction_jobs(server.prediction_staging_root)
         print(f"http://{HOST}:{args.port}/", flush=True)
         try:
             server.serve_forever()

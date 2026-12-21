@@ -175,7 +175,7 @@ def prepare_cached_run(work_root, analysis_root, work_orders, cache_path, *, con
         job, _ = key
         if key in packaged or key not in programs:
             row, feed_minutes = packaged[key] if key in packaged else fallback[key]
-            rows.append(row)
+            rows.append({**row, training.PIPELINE_TARGET: targets[key]})
             feed.append(feed_minutes)
             continue
         path = programs[key]
