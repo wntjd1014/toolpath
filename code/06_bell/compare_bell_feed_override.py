@@ -21,6 +21,23 @@ WINDOW_ID = ("cycle_no", "start_label", "end_label", "start_epoch", "end_epoch")
 SCALES = (100, 150)
 
 
+def comparison_key(job, program_id):
+    """26M3710Z_F03에서 최상위 FORCE 폴더 차이를 허용한다."""
+    key = bell.normalize_id(program_id)
+    return key.removeprefix("force/") if job == "26M3710Z_F03" else key
+
+
+def comparison_index(job, entries, source):
+    """프로그램 식별자를 비교 키로 연결하고 접두사 충돌을 차단한다."""
+    indexed = {}
+    for program_id, value in entries.items():
+        key = comparison_key(job, program_id)
+        if key in indexed:
+            raise ValueError(f"{source}: 접두사 정규화 후 중복 프로그램 {key}")
+        indexed[key] = value
+    return indexed
+
+
 def read_windows(path, job):
     """기존 매칭 구간과 실측·100% 예측시간을 프로그램별로 읽는다."""
     groups = defaultdict(dict)
@@ -37,7 +54,7 @@ def read_windows(path, job):
         groups[program][identity] = {"actual_run_seconds": actual, "bell_seconds": predicted}
     if not groups:
         raise ValueError(f"{path}: {job} 매칭 구간이 없습니다.")
-    return groups
+    return comparison_index(job, groups, path)
 
 
 def program_details(path, run, job, program, windows):
@@ -96,8 +113,9 @@ def summarize(scope, job, program, details, target_seconds, target_programs):
 
 def compare_job(project_root, job, run, target_path):
     """작업번호 하나의 기존 결과와 v06 기준을 연결해 비교한다."""
-    targets = bell.read_targets(target_path, job)
-    programs = bell.find_programs(project_root / "analysis" / job / "nc data")
+    targets = comparison_index(job, bell.read_targets(target_path, job), target_path)
+    parsed_root = project_root / "analysis" / job / "nc data"
+    programs = comparison_index(job, bell.find_programs(parsed_root), parsed_root)
     telemetry = run / "telemetry"
     groups = read_windows(telemetry / "bell_runtime_windows.csv", job)
     recorded = {}
@@ -109,6 +127,7 @@ def compare_job(project_root, job, run, target_path):
         if key in recorded:
             raise ValueError(f"{summary_path}: 중복 프로그램 {key}")
         recorded[key] = bell.number(row["target_seconds"])
+    recorded = comparison_index(job, recorded, summary_path)
 
     details = []
     summary = []
