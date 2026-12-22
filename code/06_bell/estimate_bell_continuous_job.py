@@ -1,6 +1,6 @@
-"""Bell 가감속 곡선을 인접 계산 구간에 이어 적용하고 26M4230D_F03 전체를 비교한다.
+"""Bell 가감속 곡선을 인접 계산 구간에 이어 적용하고 지정한 작업번호 전체를 비교한다.
 
-GPU: python3 -B /home/aivill/toolpath/code/06_bell/estimate_bell_continuous_job.py
+GPU: python3 -B /home/aivill/toolpath/code/06_bell/estimate_bell_continuous_job.py --work-order 26M3210D_F03
 기본 경로는 프로젝트의 analysis와 bell/test를 사용한다.
 공급사 가속도·저크, 기존 코너 상한, NC 공차와 정지 경계를 그대로 적용한다.
 여러 구간에 걸치는 단일 이송 가감속을 허용하며, 검토된 드웰은 기존 표에서 읽는다.
@@ -11,13 +11,14 @@ import argparse
 import csv
 import json
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 
 import estimate_bell_time as bell
 
 
-JOB = "26M4230D_F03"
+DEFAULT_WORK_ORDER = "26M4230D_F03"
 ROOT = Path(__file__).resolve().parents[2]
 MAX_SPAN = 8
 DETAIL_FIELDS = (
@@ -156,7 +157,7 @@ def predict(blocks):
     return seconds / 60, len(moves), carried, skipped, bool(dwells)
 
 
-def compare(programs, targets, baseline):
+def compare(work_order, programs, targets, baseline):
     """예측할 프로그램 전체와 기존 Bell의 v06 비교 대상 집합을 연결한다."""
     expected = {key for key, row in baseline.items() if row["status"] == "matched"}
     if not expected:
@@ -175,7 +176,7 @@ def compare(programs, targets, baseline):
     for i, key in enumerate(keys, 1):
         program, target = programs.get(key), targets.get(key)
         name = (program or target)[0]
-        print(f"[{JOB}] {i}/{len(keys)} {name}", flush=True)
+        print(f"[{work_order}] {i}/{len(keys)} {name}", flush=True)
         reference = baseline.get(key, {})
         actual = target[1] if target is not None else None
         previous = bell.number(reference.get("estimated_total_minutes"))
@@ -208,12 +209,12 @@ def compare(programs, targets, baseline):
     return results, expected
 
 
-def summarize(rows, expected, scope, process=""):
+def summarize(work_order, rows, expected, scope, process=""):
     """기존과 새 Bell이 공통으로 예측한 v06 표본에서 WAPE와 합산 오차를 구한다."""
     paired = [r for r in rows if r["status"] == "matched"]
     actual = math.fsum(r["v06_actual_minutes"] for r in paired)
     summary = {
-        "work_order": JOB, "scope": scope, "process_folder": process, "program_rows": len(rows),
+        "work_order": work_order, "scope": scope, "process_folder": process, "program_rows": len(rows),
         "baseline_matched_programs": expected, "compared_programs": len(paired),
         "comparison_complete": int(len(paired) == expected and expected > 0),
         "compared_actual_minutes": actual,
@@ -246,6 +247,7 @@ def self_check():
 def main():
     """작업번호 전체를 예측하고 프로그램 상세와 공정별 요약 CSV를 저장한다."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work-order", default=DEFAULT_WORK_ORDER, help="예측할 작업번호")
     parser.add_argument("--project-root", type=Path, default=ROOT)
     parser.add_argument("--bell-run", type=Path)
     parser.add_argument("--v06-target", type=Path)
@@ -255,26 +257,29 @@ def main():
     if args.self_check:
         self_check()
         return
+    work_order = args.work_order
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", work_order):
+        parser.error("작업번호는 영문 또는 숫자로 시작하고 밑줄과 하이픈을 포함할 수 있습니다.")
     root = args.project_root
     tests = root / "bell/test"
-    run = args.bell_run or tests / f"bell_corner_supplier_v06/corner_1.0/{JOB}/run_001"
-    target_path = args.v06_target or root / f"analysis/targets/reviewed_program_target_{JOB}.csv"
-    output = args.output_dir or tests / f"bell_continuous_{JOB}_v06"
+    run = args.bell_run or tests / f"bell_corner_supplier_v06/corner_1.0/{work_order}/run_001"
+    target_path = args.v06_target or root / f"analysis/targets/reviewed_program_target_{work_order}.csv"
+    output = args.output_dir or tests / f"bell_continuous_{work_order}_v06"
     if output.exists():
         parser.error(f"출력 폴더가 이미 있습니다. {output}")
 
-    programs = bell.find_programs(root / f"analysis/{JOB}/nc data")
-    targets = bell.read_targets(target_path, JOB)
-    details, expected = compare(programs, targets, read_baseline(run / "estimate"))
+    programs = bell.find_programs(root / f"analysis/{work_order}/nc data")
+    targets = bell.read_targets(target_path, work_order)
+    details, expected = compare(work_order, programs, targets, read_baseline(run / "estimate"))
     groups = defaultdict(list)
     expected_by_process = defaultdict(int)
     for row in details:
         groups[bell.normalize_id(row["process_folder"])].append(row)
     for key in expected:
         expected_by_process[key.rpartition("/")[0]] += 1
-    summary = [summarize(details, len(expected), "work_order")]
+    summary = [summarize(work_order, details, len(expected), "work_order")]
     for key, group in sorted(groups.items()):
-        summary.append(summarize(group, expected_by_process[key], "process", group[0]["process_folder"]))
+        summary.append(summarize(work_order, group, expected_by_process[key], "process", group[0]["process_folder"]))
 
     output.mkdir(parents=True, exist_ok=False)
     bell.write_rows(output / "program_comparison.csv", details, DETAIL_FIELDS)
