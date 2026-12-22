@@ -1,0 +1,108 @@
+﻿work_order,scope,program_id,status,target_seconds,runtime_logged_seconds,compared_actual_seconds,uncompared_logged_seconds,logged_minus_target_seconds,compared_to_target_pct,compared_bell_seconds,error_seconds,error_pct,matched_telemetry_samples,telemetry_samples,telemetry_match_pct,window_status_counts,telemetry_status_counts
+26M4230D_F03,program,10볼 인너부 정삭/A55.H,matched,8085.0,8091.0,6345.0,1746.0,6.0,78.478664,6547.882673,202.882673,3.19752,2137,2150,99.395349,matched=116; sample_gap=40; unmatched_bell_boundary=2,matched=2137; no_bell_block=13
+26M4230D_F03,program,10볼 인너부 정삭/A58.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,10볼 인너부 정삭/A60.H,matched,7065.0,7077.0,5435.0,1642.0,12.0,76.928521,5645.484957,210.484957,3.872768,1799,1814,99.173098,matched=106; sample_gap=43; unmatched_bell_boundary=2,matched=1799; no_bell_block=15
+26M4230D_F03,program,10볼 인너부 정삭/A63.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,10볼 인너부 정삭/A65.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,16R2/P1.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,16R2/SR2.H,matched,18209.0,18209.0,18098.0,111.0,0.0,99.390411,18107.38876,9.38876,0.051877,6019,6045,99.569892,matched=301; sample_gap=3; unmatched_bell_boundary=2,duplicate_nc_label=1; matched=6019; no_bell_block=25
+26M4230D_F03,program,16R2/SR3.H,matched,20340.0,20340.0,20232.0,108.0,0.0,99.469027,20522.970058,290.970058,1.438168,6716,6747,99.540537,matched=337; sample_gap=2; unmatched_bell_boundary=2,duplicate_nc_label=1; matched=6716; no_bell_block=30
+26M4230D_F03,program,16R2/SR4.H,matched,17445.0,17445.0,17339.0,106.0,0.0,99.392376,17334.563189,-4.436811,-0.025589,5757,5788,99.464409,matched=289; sample_gap=2; unmatched_bell_boundary=2,duplicate_nc_label=1; matched=5757; no_bell_block=30
+26M4230D_F03,program,16R2/SR5.H,matched,20958.0,20958.0,20776.0,182.0,0.0,99.131597,20864.904122,88.904122,0.427917,6916,6948,99.539436,matched=348; sample_gap=6; unmatched_bell_boundary=2,matched=6916; no_bell_block=32
+26M4230D_F03,program,16R2/SR6.H,matched,26823.0,26823.0,26686.0,137.0,0.0,99.489244,27195.617749,509.617749,1.909682,8872,8900,99.685393,matched=446; sample_gap=4; unmatched_bell_boundary=2,duplicate_nc_label=2; matched=8872; no_bell_block=26
+26M4230D_F03,program,16R2/SR7.H,matched,16172.0,16172.0,16083.0,89.0,0.0,99.449666,16672.01669,589.01669,3.662356,5342,5371,99.460063,matched=268; sample_gap=1; unmatched_bell_boundary=2,matched=5342; no_bell_block=29
+26M4230D_F03,program,16R2/SR8.H,matched,26860.0,26863.0,26724.0,139.0,3.0,99.493671,27314.110067,590.110067,2.208165,8871,8901,99.662959,matched=445; sample_gap=3; unmatched_bell_boundary=2,matched=8871; no_bell_block=30
+26M4230D_F03,program,16R2/SR9.H,matched,15814.0,15814.0,15703.0,111.0,0.0,99.29809,16817.126252,1114.126252,7.09499,5215,5246,99.409074,matched=262; sample_gap=1; unmatched_bell_boundary=2,matched=5215; no_bell_block=31
+26M4230D_F03,program,3축정삭/S111.H,matched,17901.0,17907.0,17633.0,274.0,6.0,98.502877,19931.717129,2298.717129,13.036449,5875,5965,98.491199,matched=294; unmatched_bell_boundary=2,matched=5875; no_bell_block=90
+26M4230D_F03,program,3축정삭/S19.H,matched,23976.0,23982.0,23669.0,313.0,6.0,98.719553,25349.703685,1680.703685,7.100865,7846,7937,98.853471,matched=395; sample_gap=3; unmatched_bell_boundary=2,matched=7846; no_bell_block=91
+26M4230D_F03,program,3축정삭/S21.H,matched,22365.0,22374.0,22101.0,273.0,9.0,98.819584,23746.614905,1645.614905,7.445884,7360,7450,98.791946,matched=368; unmatched_bell_boundary=2,matched=7360; no_bell_block=90
+26M4230D_F03,program,3축정삭/S222.H,matched,17639.0,17639.0,17519.0,120.0,0.0,99.319689,19939.880093,2420.880093,13.818597,5837,5878,99.302484,matched=292; unmatched_bell_boundary=2,matched=5837; no_bell_block=41
+26M4230D_F03,program,3축정삭/S23.H,matched,22670.0,22676.0,22403.0,273.0,6.0,98.822232,23911.427058,1508.427058,6.733148,7460,7550,98.807947,matched=373; unmatched_bell_boundary=2,matched=7460; no_bell_block=90
+26M4230D_F03,program,3축정삭/S25.H,matched,24358.0,24367.0,24094.0,273.0,9.0,98.916167,25719.627531,1625.627531,6.747022,8026,8116,98.891079,matched=402; unmatched_bell_boundary=2,matched=8026; no_bell_block=90
+26M4230D_F03,program,3축정삭/S28.H,matched,29045.0,29054.0,28782.0,272.0,9.0,99.094509,27772.184658,-1009.815342,-3.508496,9587,9677,99.06996,matched=480; unmatched_bell_boundary=2,matched=9587; no_bell_block=90
+26M4230D_F03,program,3축정삭/S30.H,matched,24393.0,24405.0,24132.0,273.0,12.0,98.930021,22944.725036,-1187.274964,-4.919919,8040,8130,98.892989,matched=402; unmatched_bell_boundary=2,matched=8040; no_bell_block=90
+26M4230D_F03,program,3축정삭/S32.H,matched,24565.0,24574.0,24297.0,277.0,9.0,98.909017,23082.898917,-1214.101083,-4.996918,8094,8185,98.88821,matched=405; unmatched_bell_boundary=2,matched=8094; no_bell_block=91
+26M4230D_F03,program,3축정삭/S333.H,matched,17418.0,17424.0,17118.0,306.0,6.0,98.277644,19545.701504,2427.701504,14.182156,5699,5800,98.258621,matched=285; unmatched_bell_boundary=2,matched=5699; no_bell_block=101
+26M4230D_F03,program,3축정삭/S34.H,matched,30025.0,30040.0,29764.0,276.0,15.0,99.130724,28649.963965,-1114.036035,-3.742898,9916,10007,99.090637,matched=496; unmatched_bell_boundary=2,matched=9916; no_bell_block=91
+26M4230D_F03,program,3축정삭/S42.H,matched,156.0,168.0,108.0,60.0,12.0,69.230769,45.417341,-62.582659,-57.946906,37,56,66.071429,matched=2; unmatched_bell_boundary=2,matched=37; no_bell_block=19
+26M4230D_F03,program,3축정삭/S43.H,matched,48.0,60.0,6.0,54.0,12.0,12.5,4.447103,-1.552897,-25.881625,3,20,15.0,line_reversal=1; matched=1; unmatched_bell_boundary=3,matched=3; no_bell_block=17
+26M4230D_F03,program,3축정삭/S44.H,matched,60.0,66.0,15.0,51.0,6.0,25.0,4.612234,-10.387766,-69.251774,6,22,27.272727,matched=1; unmatched_bell_boundary=2,matched=6; no_bell_block=16
+26M4230D_F03,program,3축정삭/S444.H,matched,18783.0,18795.0,18518.0,277.0,12.0,98.58915,20922.877266,2404.877266,12.986701,6164,6255,98.545164,matched=309; unmatched_bell_boundary=2,matched=6164; no_bell_block=91
+26M4230D_F03,program,A+30정삭/S1.H,matched,29591.0,29591.0,20504.0,9087.0,0.0,69.291339,22868.871773,2364.871773,11.533709,6124,6174,99.190152,cycle_start_credit=1; matched=463; no_line_progress=2; sample_gap=309; unmatched_bell_boundary=3,matched=6124; no_bell_block=50
+26M4230D_F03,program,A+30정삭/S4.H,matched,21867.0,21867.0,15976.0,5891.0,0.0,73.059862,15956.032752,-19.967248,-0.124983,4705,4719,99.703327,matched=330; no_line_progress=1; sample_gap=202; unmatched_bell_boundary=3,matched=4705; no_bell_block=14
+26M4230D_F03,program,A+30정삭/S7.H,matched,9784.0,9796.0,7992.0,1804.0,12.0,81.684383,9407.172808,1415.172808,17.707367,2577,2665,96.697936,matched=157; sample_gap=62; unmatched_bell_boundary=2,matched=2577; no_bell_block=88
+26M4230D_F03,program,A-30 정삭/S10.H,matched,22417.0,22420.0,17708.0,4712.0,3.0,78.993621,20053.60839,2345.60839,13.246038,5914,6005,98.484596,matched=308; sample_gap=67; unmatched_bell_boundary=2,matched=5914; no_bell_block=91
+26M4230D_F03,program,A-30 정삭/S13.H,matched,22076.0,22091.0,21811.0,280.0,15.0,98.799601,20886.318635,-924.681365,-4.239518,7252,7344,98.747277,matched=363; unmatched_bell_boundary=2,matched=7252; no_bell_block=92
+26M4230D_F03,program,A-30 정삭/S16.H,matched,11606.0,11620.0,11343.0,277.0,14.0,97.733931,12631.898282,1288.898282,11.36294,3771,3862,97.643708,matched=189; unmatched_bell_boundary=2,matched=3771; no_bell_block=91
+26M4230D_F03,program,P/P1.H,matched,18217.0,18229.0,17966.0,263.0,12.0,98.622166,26293.883877,8327.883877,46.353578,6029,6060,99.488449,matched=311; sample_gap=63; unmatched_bell_boundary=2,matched=6029; no_bell_block=31
+26M4230D_F03,program,P/P2.H,matched,28706.0,28715.0,28362.0,353.0,9.0,98.801644,28354.774669,-7.225331,-0.025475,9478,9491,99.863028,matched=487; no_line_progress=1; sample_gap=58; unmatched_bell_boundary=2,matched=9478; no_bell_block=13
+26M4230D_F03,program,P/P23.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P24.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P28.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P33.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P38.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P43.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P45.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P52.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P56.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/P7.H,matched,4954.0,4954.0,4707.0,247.0,0.0,95.01413,4070.286674,-636.713326,-13.526946,1556,1642,94.762485,matched=78; unmatched_bell_boundary=2,matched=1556; no_bell_block=86
+26M4230D_F03,program,P/PP1.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/PP12.H,no_comparable_windows,123.0,135.0,0.0,135.0,12.0,0.0,0.0,0.0,,6,45,13.333333,line_reversal=1; no_line_progress=1; unmatched_bell_boundary=2,matched=6; no_bell_block=39
+26M4230D_F03,program,P/PP13.H,no_comparable_windows,99.0,114.0,0.0,114.0,15.0,0.0,0.0,0.0,,2,38,5.263158,no_line_progress=1; unmatched_bell_boundary=2,matched=2; no_bell_block=36
+26M4230D_F03,program,P/PP15.H,no_comparable_windows,93.0,105.0,0.0,105.0,12.0,0.0,0.0,0.0,,9,35,25.714286,no_line_progress=1; unmatched_bell_boundary=2,matched=9; no_bell_block=26
+26M4230D_F03,program,P/PP16.H,no_comparable_windows,99.0,111.0,0.0,111.0,12.0,0.0,0.0,0.0,,8,37,21.621622,no_line_progress=1; unmatched_bell_boundary=2,matched=8; no_bell_block=29
+26M4230D_F03,program,P/PP2.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/PP3.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/PP4.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/PP5.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/PP6.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/PP7.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/PP8.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/포켓정삭무인/P35.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/포켓정삭무인/P36.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/포켓정삭무인/P46.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/포켓정삭무인/P49.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,P/포켓정삭무인/P53.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,SB10 살제거/A38.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,SB10 살제거/A40.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,SB10 살제거/A46.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,SB10 살제거/A50.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,SB10/A1.H,matched,11966.0,11974.0,11657.0,317.0,8.0,97.417683,12145.896619,488.896619,4.194017,3873,3960,97.80303,matched=194; sample_gap=2; unmatched_bell_boundary=2,matched=3873; no_bell_block=87
+26M4230D_F03,program,SB10/A2.H,matched,12054.0,12063.0,11798.0,265.0,9.0,97.876224,12272.428164,474.428164,4.021259,3918,4005,97.827715,matched=196; sample_gap=1; unmatched_bell_boundary=2,matched=3918; no_bell_block=87
+26M4230D_F03,program,SB10/A3.H,matched,14645.0,14651.0,14319.0,332.0,6.0,97.773984,14788.314299,469.314299,3.277563,4753,4840,98.202479,matched=238; sample_gap=2; unmatched_bell_boundary=2,matched=4753; no_bell_block=87
+26M4230D_F03,program,SB10/A4.H,matched,14989.0,14998.0,14691.0,307.0,9.0,98.011875,15129.079801,438.079801,2.98196,4879,4966,98.248087,matched=246; sample_gap=3; unmatched_bell_boundary=2,matched=4879; no_bell_block=87
+26M4230D_F03,program,SB10/A5.H,matched,16992.0,16995.0,16682.0,313.0,3.0,98.175612,17749.042921,1067.042921,6.396373,5543,5630,98.454707,matched=278; sample_gap=3; unmatched_bell_boundary=2,matched=5543; no_bell_block=87
+26M4230D_F03,program,SB10/A6.H,matched,15154.0,15163.0,14899.0,264.0,9.0,98.317276,15487.090769,588.090769,3.947183,4953,5040,98.27381,matched=248; sample_gap=1; unmatched_bell_boundary=2,matched=4953; no_bell_block=87
+26M4230D_F03,program,SB10/A7.H,matched,17132.0,17141.0,16658.0,483.0,9.0,97.233248,16426.207103,-231.792897,-1.391481,5534,5624,98.399716,matched=280; sample_gap=8; unmatched_bell_boundary=2,matched=5534; no_bell_block=90
+26M4230D_F03,program,SB10/A8.H,matched,16291.0,16297.0,16016.0,281.0,6.0,98.311951,15732.461013,-283.538987,-1.770348,5329,5421,98.302896,matched=267; unmatched_bell_boundary=2,matched=5329; no_bell_block=92
+26M4230D_F03,program,TB2/A29.H,matched,24003.0,24006.0,22527.0,1479.0,3.0,93.850769,31978.194052,9451.194052,41.954961,7465,7565,98.678123,matched=393; no_line_progress=4; sample_gap=48; unmatched_bell_boundary=2,matched=7465; no_bell_block=100
+26M4230D_F03,program,TB2/A30.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,TB2/A31.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,TB2/A32.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,TB2/A33.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,TB2/A34.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,TB2/A35.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,TB2/A36.H,no_selected_cycle,,0.0,0.0,0.0,,,0.0,0.0,,0,0,,,
+26M4230D_F03,program,TB4/A20.H,matched,17182.0,17182.0,16854.0,328.0,0.0,98.091025,15666.673878,-1187.326122,-7.044773,5599,5685,98.487247,matched=282; no_line_progress=1; sample_gap=5; unmatched_bell_boundary=3,matched=5599; no_bell_block=86
+26M4230D_F03,program,TB4/A21.H,matched,17333.0,17338.0,15752.0,1586.0,5.0,90.878671,14735.074491,-1016.925509,-6.45585,5207,5296,98.319486,matched=277; sample_gap=46; unmatched_bell_boundary=2,matched=5207; no_bell_block=89
+26M4230D_F03,program,TB4/A22.H,matched,24369.0,24375.0,22657.0,1718.0,6.0,92.974681,21708.855165,-948.144835,-4.184777,7536,7623,98.858717,matched=388; sample_gap=37; unmatched_bell_boundary=2,matched=7536; no_bell_block=87
+26M4230D_F03,program,TB4/A23.H,matched,25197.0,25197.0,22791.0,2406.0,0.0,90.451244,29024.707524,6233.707524,27.351619,7583,7596,99.828857,matched=391; sample_gap=51; unmatched_bell_boundary=2,matched=7583; no_bell_block=13
+26M4230D_F03,program,TB4/A24.H,matched,21849.0,21858.0,19835.0,2023.0,9.0,90.782187,18296.17818,-1538.82182,-7.758114,6582,6667,98.725064,matched=333; sample_gap=21; unmatched_bell_boundary=1,matched=6582; no_bell_block=85
+26M4230D_F03,program,TB4/A26.H,matched,23627.0,23627.0,22672.0,955.0,0.0,95.958014,20880.414433,-1791.585567,-7.902195,7519,7560,99.457672,matched=380; sample_gap=16; unmatched_bell_boundary=3,matched=7519; no_bell_block=41
+26M4230D_F03,program,TB6/A10.H,matched,34737.0,34743.0,34198.0,545.0,6.0,98.44834,31920.236457,-2277.763543,-6.660517,11360,11450,99.213974,matched=573; sample_gap=11; unmatched_bell_boundary=2,matched=11360; no_bell_block=90
+26M4230D_F03,program,TB6/A12.H,matched,23053.0,23059.0,22608.0,451.0,6.0,98.069666,21049.126606,-1558.873394,-6.895229,7514,7604,98.816412,matched=378; sample_gap=8; unmatched_bell_boundary=2,matched=7514; no_bell_block=90
+26M4230D_F03,program,TB6/A13.H,matched,24637.0,24643.0,24256.0,387.0,6.0,98.453545,22579.948314,-1676.051686,-6.909844,8069,8160,98.884804,matched=408; sample_gap=6; unmatched_bell_boundary=2,matched=8069; no_bell_block=91
+26M4230D_F03,program,TB6/A15.H,matched,22090.0,22096.0,13479.0,8617.0,6.0,61.01856,13060.442156,-418.557844,-3.105259,4578,4667,98.092993,line_reversal=1; matched=279; no_line_progress=1; sample_gap=203; unmatched_bell_boundary=3,matched=4578; no_bell_block=89
+26M4230D_F03,program,TB6/A17.H,matched,22631.0,22643.0,20841.0,1802.0,12.0,92.090495,19328.769804,-1512.230196,-7.256035,6909,7000,98.7,matched=364; sample_gap=59; unmatched_bell_boundary=2,matched=6909; no_bell_block=91
+26M4230D_F03,program,금요일무인/A30.H,matched,23697.0,23700.0,23670.0,30.0,3.0,99.886062,21685.105885,-1984.894115,-8.385695,7861,7870,99.885642,matched=393; unmatched_bell_boundary=2,matched=7861; no_bell_block=9
+26M4230D_F03,program,금요일무인/A31.H,matched,30744.0,30744.0,30409.0,335.0,0.0,98.910356,28268.366348,-2140.633652,-7.039474,10097,10105,99.920831,matched=510; sample_gap=11; unmatched_bell_boundary=2,matched=10097; no_bell_block=8
+26M4230D_F03,program,금요일무인/A32.H,matched,31764.0,31767.0,31717.0,50.0,3.0,99.852034,29397.815802,-2319.184198,-7.312117,10526,10538,99.886126,matched=527; sample_gap=1; unmatched_bell_boundary=2,matched=10526; no_bell_block=12
+26M4230D_F03,program,금요일무인/A33.H,matched,10524.0,10524.0,10492.0,32.0,0.0,99.695933,9562.488261,-929.511739,-8.859243,3486,3496,99.713959,matched=175; unmatched_bell_boundary=2,matched=3486; no_bell_block=10
+26M4230D_F03,program,금요일무인/A34.H,matched,19293.0,19293.0,18081.0,1212.0,0.0,93.717929,16864.624833,-1216.375167,-6.727367,6000,6011,99.817002,matched=310; sample_gap=35; unmatched_bell_boundary=2,matched=6000; no_bell_block=11
+26M4230D_F03,program,금요일무인/A35.H,matched,10143.0,10143.0,10104.0,39.0,0.0,99.615498,9153.723786,-950.276214,-9.404951,3355,3367,99.6436,matched=168; unmatched_bell_boundary=2,matched=3355; no_bell_block=12
+26M4230D_F03,program,금요일무인/A36.H,matched,20008.0,20008.0,17672.0,2336.0,0.0,88.32467,16442.998444,-1229.001556,-6.954513,5877,5888,99.813179,matched=305; sample_gap=41; unmatched_bell_boundary=2,matched=5877; no_bell_block=11
+26M4230D_F03,program,금요일무인/A38.H,matched,25858.0,25861.0,24502.0,1359.0,3.0,94.755975,26823.254402,2321.254402,9.473734,8150,8161,99.865213,matched=418; sample_gap=36; unmatched_bell_boundary=2,matched=8150; no_bell_block=11
+26M4230D_F03,program,금요일무인/A40.H,matched,27245.0,27248.0,27199.0,49.0,3.0,99.831162,29495.694319,2296.694319,8.44404,9031,9041,99.889393,matched=452; sample_gap=1; unmatched_bell_boundary=2,matched=9031; no_bell_block=10
+26M4230D_F03,program,금요일무인/A46.H,matched,21916.0,21919.0,21650.0,269.0,3.0,98.786275,23920.265455,2270.265455,10.486215,7189,7201,99.833356,matched=366; sample_gap=13; unmatched_bell_boundary=2,matched=7189; no_bell_block=12
+26M4230D_F03,program,금요일무인/A50.H,matched,21839.0,21842.0,21767.0,75.0,3.0,99.670315,24007.830332,2240.830332,10.294622,7234,7245,99.848171,matched=363; sample_gap=1; unmatched_bell_boundary=2,matched=7234; no_bell_block=11
+26M4230D_F03,work_order,,summary,1263767.0,1264169.0,1202402.0,61767.0,402.0,95.144279,1234698.020416,32296.020416,2.685959,398534,402357,99.049849,cycle_start_credit=1; line_reversal=3; matched=20489; no_line_progress=14; sample_gap=1539; unmatched_bell_boundary=143,duplicate_nc_label=5; matched=398534; no_bell_block=3818

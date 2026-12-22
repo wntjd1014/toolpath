@@ -1,0 +1,2 @@
+﻿work_order,program_id,v06_target_minutes,feed_override_percent,tolerance_seconds,excluded_windows,before_windows,before_actual_minutes,before_bell_minutes,before_coverage_pct,before_error_minutes,before_error_pct,before_wape_pct,after_windows,after_actual_minutes,after_bell_minutes,after_coverage_pct,after_error_minutes,after_error_pct,after_wape_pct
+26M3210D_F03,A-30 정삭/a4.H,548.1,150.0,0.0,26,495,456.66666667,578.05915432,83.3181293,121.39248765,26.58229657,26.92345329,469,449.81666667,560.25905135,82.06835736,110.44238468,24.55275513,24.89910713

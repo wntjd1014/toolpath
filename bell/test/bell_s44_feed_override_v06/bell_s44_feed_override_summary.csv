@@ -1,0 +1,3 @@
+﻿work_order,program_id,v06_target_minutes,feed_override_percent,before_windows,excluded_windows,before_coverage_pct,windows,actual_minutes,bell_minutes,coverage_pct,error_minutes,error_pct,wape_pct
+26M3210D_F03,A-30 정삭/S44.H,325.9333,100,333,1,97.8165369,332,318.55,384.75785477,97.73472057,66.20785477,20.78413272,21.72797807
+26M3210D_F03,A-30 정삭/S44.H,325.9333,150,333,1,97.8165369,332,318.55,368.5618987,97.73472057,50.0118987,15.69985833,16.79404139
