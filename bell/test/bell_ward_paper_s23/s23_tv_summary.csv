@@ -1,0 +1,4 @@
+﻿scope,start_label,end_label,tolerance_mm,nc_rows,tv_computed,tv_negative,tv_nonnegative,tv_unavailable,no_eq42_solution_for_a_corner,other_blocks_out_of_scope,tv_computed_with_commanded_axis_or_path_speed_exceeded,tv_min_seconds
+program,,,0.01,891563,569807,326972,242835,321756,99340,222416,2655,-0.174147146341878
+window,569582,572834,0.01,3252,1824,807,1017,1428,1428,0,0,-0.17292445943502371
+window,413393,414267,0.01,874,0,0,0,874,475,399,0,
