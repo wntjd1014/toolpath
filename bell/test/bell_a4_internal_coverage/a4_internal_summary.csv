@@ -1,0 +1,2 @@
+﻿work_order,program_id,cycle_no,start_label,end_label,start_epoch,end_epoch,existing_recorded_seconds,raw_logged_seconds,recorded_time_reproduced,xyz_spans_both_epochs,feed_override_percent_assumed,tolerance_seconds,xyz_samples,matched_xyz_samples,intervals,below_axis_limit_intervals,below_assumed_feed_limit_intervals,status
+26M3210D_F03,A-30 정삭/A4.H,2,437081,440310,1789765251,1789765316,65.0,65.0,1,1,150.0,0.0,17,13,15,0,2,inconsistent_with_assumed_feed_limit

@@ -1,0 +1,3 @@
+﻿work_order,program_id,cycle_no,start_label,end_label,status,start_status,end_status,recorded_run_seconds,bell_before_seconds,bell_recomputed_before_seconds,bell_after_seconds,bell_change_seconds,error_before_seconds,error_after_seconds
+26M3210D_F03,A-30 정삭/A4.H,2,437081,440310,corrected,matched,matched,65.0,114.75495339,114.75495339,114.85638637,0.10143298,49.75495339,49.85638637
+26M3210D_F03,A-30 정삭/A4.H,2,46923,48414,corrected,matched,matched,60.0,60.88250225,60.88250225,61.20840075,0.3258985,0.88250225,1.20840075

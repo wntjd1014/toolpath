@@ -1,0 +1,6 @@
+{
+  "corner_speed_scale": 1.5,
+  "acceleration_scale": 1.0,
+  "jerk_scale": 1.0,
+  "corner_tolerance_fallback_mm": 0.0
+}
