@@ -1,0 +1,13 @@
+﻿scope,process_folder,actual_run_minutes_sum,bell_xyz_minutes_sum,total_error_minutes,total_error_pct,mae_minutes,wape_pct,mape_pct,compared_count,program_count,missing_target_count,event_minutes_sum,estimated_total_minutes_sum,planned_segments,zero_boundary_segments,zero_boundary_pct,selection
+work_order,,6666.483200,6796.710752,210.227552,3.153500,8.639679,4.406357,5.934669,34,63,25,80.000000,6876.710752,16510223,2,0.000012,full_work_order
+process,FORCE/16R2,846.533300,864.252349,17.719049,2.093131,5.906350,2.093131,2.019329,3,3,0,0.000000,864.252349,1126222,0,0.000000,full_work_order
+process,FORCE/P,1063.099900,1029.107650,-33.992250,-3.197465,5.222544,4.421306,10.882144,9,14,1,0.000000,1029.107650,1861053,0,0.000000,full_work_order
+process,FORCE/SB10,549.550000,566.968399,29.418399,5.353180,9.806133,5.353180,5.277495,3,3,0,12.000000,578.968399,994836,0,0.000000,full_work_order
+process,FORCE/SB10살제거,,,,,,,,0,2,2,,,935623,0,0.000000,full_work_order
+process,FORCE/TB1.5,,,,,,,,0,2,2,,,996067,1,0.000100,full_work_order
+process,FORCE/TB2,,,,,,,,0,3,3,,,588520,0,0.000000,full_work_order
+process,FORCE/TB4,,,,,,,,0,2,2,,,358644,0,0.000000,full_work_order
+process,FORCE/TB6,,,,,,,,0,3,3,,,539756,0,0.000000,full_work_order
+process,FORCE/무인,2850.183400,2940.060219,133.876819,4.697130,11.366933,4.785769,4.120103,12,12,0,44.000000,2984.060219,3418610,1,0.000029,full_work_order
+process,FORCE/보정,,,,,,,,0,10,10,,,1770950,0,0.000000,full_work_order
+process,FORCE/정삭,1357.116600,1396.322135,63.205535,4.657340,9.029362,4.657340,4.643963,7,9,2,24.000000,1420.322135,3919942,0,0.000000,full_work_order

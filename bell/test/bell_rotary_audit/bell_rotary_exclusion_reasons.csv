@@ -1,0 +1,833 @@
+﻿scope,work_order,program_id,movement_group,bell_skip_reason,blocks
+program,26M2270D_F03,16R2/SR2.H,undetermined,rotary_only,4
+program,26M2270D_F03,16R2/SR2.H,undetermined,unresolved_position,9
+program,26M2270D_F03,16R2/SR3.H,undetermined,rotary_only,4
+program,26M2270D_F03,16R2/SR3.H,undetermined,unresolved_position,9
+program,26M2270D_F03,16R2/SR4.H,undetermined,rotary_only,4
+program,26M2270D_F03,16R2/SR4.H,undetermined,unresolved_position,9
+program,26M2270D_F03,16R2/SR5.H,undetermined,rotary_only,4
+program,26M2270D_F03,16R2/SR5.H,undetermined,unresolved_position,10
+program,26M2270D_F03,16R2/SR6.H,undetermined,rotary_only,4
+program,26M2270D_F03,16R2/SR6.H,undetermined,unresolved_position,10
+program,26M2270D_F03,3축정삭/SS44.H,undetermined,rotary_only,4
+program,26M2270D_F03,3축정삭/SS44.H,undetermined,unresolved_position,9
+program,26M2270D_F03,3축정삭/SS46.H,undetermined,rotary_only,4
+program,26M2270D_F03,3축정삭/SS46.H,undetermined,unresolved_position,9
+program,26M2270D_F03,3축정삭/SS49.H,undetermined,rotary_only,4
+program,26M2270D_F03,3축정삭/SS49.H,undetermined,unresolved_position,9
+program,26M2270D_F03,3축정삭/SS54.H,undetermined,rotary_only,4
+program,26M2270D_F03,3축정삭/SS54.H,undetermined,unresolved_position,9
+program,26M2270D_F03,3축정삭/SS59.H,undetermined,rotary_only,4
+program,26M2270D_F03,3축정삭/SS59.H,undetermined,unresolved_position,9
+program,26M2270D_F03,3축정삭/SS60.H,undetermined,rotary_only,4
+program,26M2270D_F03,3축정삭/SS60.H,undetermined,unresolved_position,9
+program,26M2270D_F03,3축정삭/SS76.H,undetermined,rotary_only,4
+program,26M2270D_F03,3축정삭/SS76.H,undetermined,unresolved_position,9
+program,26M2270D_F03,B+15 정삭/SS102.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS102.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS104.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS104.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS107.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS107.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS109.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS109.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS62.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS62.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS64.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS64.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS79.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS79.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS81.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS81.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS84.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS84.H,undetermined,unresolved_position,10
+program,26M2270D_F03,B+15 정삭/SS85.H,undetermined,rotary_only,4
+program,26M2270D_F03,B+15 정삭/SS85.H,undetermined,unresolved_position,10
+program,26M2270D_F03,SB10/A1.H,undetermined,rotary_only,4
+program,26M2270D_F03,SB10/A1.H,undetermined,unresolved_position,9
+program,26M2270D_F03,SB10/A3.H,undetermined,rotary_only,4
+program,26M2270D_F03,SB10/A3.H,undetermined,unresolved_position,9
+program,26M2270D_F03,SB10/A5.H,undetermined,rotary_only,4
+program,26M2270D_F03,SB10/A5.H,undetermined,unresolved_position,10
+program,26M2270D_F03,SB10/A6.H,undetermined,rotary_only,4
+program,26M2270D_F03,SB10/A6.H,undetermined,unresolved_position,10
+program,26M2270D_F03,TB2/A46.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB2/A46.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB2/A48.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB2/A48.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB2/A50.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB2/A50.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB2/A53.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB2/A53.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB2/A56.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB2/A56.H,undetermined,unresolved_position,10
+program,26M2270D_F03,TB2/A57.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB2/A57.H,undetermined,unresolved_position,10
+program,26M2270D_F03,TB4/A33.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB4/A33.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB4/A35.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB4/A35.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB4/A37.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB4/A37.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB4/A43.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB4/A43.H,undetermined,unresolved_position,10
+program,26M2270D_F03,TB4/A44.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB4/A44.H,undetermined,unresolved_position,10
+program,26M2270D_F03,TB6/A10.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB6/A10.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB6/A12.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB6/A12.H,undetermined,unresolved_position,9
+program,26M2270D_F03,TB6/A16.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB6/A16.H,undetermined,unresolved_position,10
+program,26M2270D_F03,TB6/A17.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB6/A17.H,undetermined,unresolved_position,10
+program,26M2270D_F03,TB6/A8.H,undetermined,rotary_only,4
+program,26M2270D_F03,TB6/A8.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 중정삭/S11.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 중정삭/S11.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 중정삭/S13.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 중정삭/S13.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 중정삭/S15.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 중정삭/S15.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 중정삭/S6.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 중정삭/S6.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 중정삭/S8.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 중정삭/S8.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A19.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A19.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A20.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A20.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A21.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A21.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A22.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A22.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A23.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A23.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A24.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A24.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A25.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A25.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A26.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A26.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A27.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A27.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부 코너중삭/A28.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부 코너중삭/A28.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS11.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS11.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS13.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS13.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS15.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS15.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS23.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS23.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS30.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS30.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS37.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS37.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS38.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS38.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS39.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS39.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS6.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS6.H,undetermined,unresolved_position,9
+program,26M2270D_F03,그릴부정삭/SS8.H,undetermined,rotary_only,4
+program,26M2270D_F03,그릴부정삭/SS8.H,undetermined,unresolved_position,9
+program,26M2270D_F03,도피부/A59.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/A59.H,undetermined,unresolved_position,9
+program,26M2270D_F03,도피부/A62.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/A62.H,undetermined,unresolved_position,10
+program,26M2270D_F03,도피부/A64.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/A64.H,undetermined,unresolved_position,10
+program,26M2270D_F03,도피부/A999.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/A999.H,undetermined,unresolved_position,9
+program,26M2270D_F03,도피부/P12.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/P12.H,undetermined,unresolved_position,9
+program,26M2270D_F03,도피부/P37.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/P37.H,undetermined,unresolved_position,9
+program,26M2270D_F03,도피부/S1.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/S1.H,undetermined,unresolved_position,9
+program,26M2270D_F03,도피부/S2.H,undetermined,rotary_only,4
+program,26M2270D_F03,도피부/S2.H,undetermined,unresolved_position,9
+program,26M2270D_F03,부분보정/SS112.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS112.H,undetermined,unresolved_position,10
+program,26M2270D_F03,부분보정/SS113.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS113.H,undetermined,unresolved_position,10
+program,26M2270D_F03,부분보정/SS117.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS117.H,undetermined,unresolved_position,9
+program,26M2270D_F03,부분보정/SS119.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS119.H,undetermined,unresolved_position,10
+program,26M2270D_F03,부분보정/SS76.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS76.H,undetermined,unresolved_position,9
+program,26M2270D_F03,부분보정/SS87.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS87.H,undetermined,unresolved_position,9
+program,26M2270D_F03,부분보정/SS88.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS88.H,undetermined,unresolved_position,9
+program,26M2270D_F03,부분보정/SS89.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS89.H,undetermined,unresolved_position,9
+program,26M2270D_F03,부분보정/SS91.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS91.H,undetermined,unresolved_position,9
+program,26M2270D_F03,부분보정/SS96.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS96.H,undetermined,unresolved_position,10
+program,26M2270D_F03,부분보정/SS97.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS97.H,undetermined,unresolved_position,10
+program,26M2270D_F03,부분보정/SS99.H,undetermined,rotary_only,4
+program,26M2270D_F03,부분보정/SS99.H,undetermined,unresolved_position,9
+program,26M2270D_F03,살제거/A74.H,undetermined,rotary_only,4
+program,26M2270D_F03,살제거/A74.H,undetermined,unresolved_position,10
+program,26M2270D_F03,살제거/A76.H,undetermined,rotary_only,4
+program,26M2270D_F03,살제거/A76.H,undetermined,unresolved_position,10
+program,26M2270D_F03,살제거/S18.H,undetermined,rotary_only,4
+program,26M2270D_F03,살제거/S18.H,undetermined,unresolved_position,9
+program,26M2270D_F03,살제거/S20.H,undetermined,rotary_only,4
+program,26M2270D_F03,살제거/S20.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P1.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P1.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P14.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P14.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P15.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P15.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P2.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P2.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P33.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P33.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P37.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P37.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P39.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P39.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P42.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P42.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P48.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P48.H,undetermined,unresolved_position,9
+program,26M2270D_F03,포켓/P49.H,undetermined,rotary_only,4
+program,26M2270D_F03,포켓/P49.H,undetermined,unresolved_position,9
+work_order,26M2270D_F03,,undetermined,rotary_only,404
+work_order,26M2270D_F03,,undetermined,unresolved_position,938
+program,26M3210D_F03,16R2/SR2.H,undetermined,rotary_only,4
+program,26M3210D_F03,16R2/SR2.H,undetermined,unresolved_position,9
+program,26M3210D_F03,16R2/SR3.H,undetermined,rotary_only,4
+program,26M3210D_F03,16R2/SR3.H,undetermined,unresolved_position,9
+program,26M3210D_F03,16R2/SR4.H,undetermined,rotary_only,4
+program,26M3210D_F03,16R2/SR4.H,undetermined,unresolved_position,10
+program,26M3210D_F03,16R2/SR5.H,undetermined,rotary_only,4
+program,26M3210D_F03,16R2/SR5.H,undetermined,unresolved_position,9
+program,26M3210D_F03,16R2/SR6.H,undetermined,rotary_only,4
+program,26M3210D_F03,16R2/SR6.H,undetermined,unresolved_position,10
+program,26M3210D_F03,16R2/SR7.H,undetermined,rotary_only,4
+program,26M3210D_F03,16R2/SR7.H,undetermined,unresolved_position,9
+program,26M3210D_F03,3축 정삭/S1.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S1.H,undetermined,unresolved_position,9
+program,26M3210D_F03,3축 정삭/S20.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S20.H,undetermined,unresolved_position,9
+program,26M3210D_F03,3축 정삭/S23.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S23.H,undetermined,unresolved_position,9
+program,26M3210D_F03,3축 정삭/S26.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S26.H,undetermined,unresolved_position,10
+program,26M3210D_F03,3축 정삭/S3.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S3.H,undetermined,unresolved_position,9
+program,26M3210D_F03,3축 정삭/S30.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S30.H,undetermined,unresolved_position,10
+program,26M3210D_F03,3축 정삭/S6.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S6.H,undetermined,unresolved_position,9
+program,26M3210D_F03,3축 정삭/S8.H,undetermined,rotary_only,4
+program,26M3210D_F03,3축 정삭/S8.H,undetermined,unresolved_position,9
+program,26M3210D_F03,A+30 정삭/S34.H,undetermined,rotary_only,4
+program,26M3210D_F03,A+30 정삭/S34.H,undetermined,unresolved_position,10
+program,26M3210D_F03,A+30 정삭/S36.H,undetermined,rotary_only,4
+program,26M3210D_F03,A+30 정삭/S36.H,undetermined,unresolved_position,10
+program,26M3210D_F03,A+30 정삭/S52.H,undetermined,rotary_only,4
+program,26M3210D_F03,A+30 정삭/S52.H,undetermined,unresolved_position,10
+program,26M3210D_F03,A-30 정삭/A4.H,undetermined,rotary_only,4
+program,26M3210D_F03,A-30 정삭/A4.H,undetermined,unresolved_position,10
+program,26M3210D_F03,A-30 정삭/S44.H,undetermined,rotary_only,4
+program,26M3210D_F03,A-30 정삭/S44.H,undetermined,unresolved_position,10
+program,26M3210D_F03,A-30 정삭/S46.H,undetermined,rotary_only,4
+program,26M3210D_F03,A-30 정삭/S46.H,undetermined,unresolved_position,10
+program,26M3210D_F03,A-30 정삭/S53.H,undetermined,rotary_only,4
+program,26M3210D_F03,A-30 정삭/S53.H,undetermined,unresolved_position,10
+program,26M3210D_F03,P/P1.H,undetermined,rotary_only,4
+program,26M3210D_F03,P/P1.H,undetermined,unresolved_position,9
+program,26M3210D_F03,P/P29.H,undetermined,rotary_only,4
+program,26M3210D_F03,P/P29.H,undetermined,unresolved_position,9
+program,26M3210D_F03,P/P33.H,undetermined,rotary_only,4
+program,26M3210D_F03,P/P33.H,undetermined,unresolved_position,10
+program,26M3210D_F03,P/P38.H,undetermined,rotary_only,4
+program,26M3210D_F03,P/P38.H,undetermined,unresolved_position,10
+program,26M3210D_F03,P/P42.H,undetermined,rotary_only,4
+program,26M3210D_F03,P/P42.H,undetermined,unresolved_position,9
+program,26M3210D_F03,P/P44.H,undetermined,rotary_only,4
+program,26M3210D_F03,P/P44.H,undetermined,unresolved_position,9
+program,26M3210D_F03,P/P6.H,undetermined,rotary_only,4
+program,26M3210D_F03,P/P6.H,undetermined,unresolved_position,9
+program,26M3210D_F03,SB10 중삭/A1.H,undetermined,rotary_only,4
+program,26M3210D_F03,SB10 중삭/A1.H,undetermined,unresolved_position,9
+program,26M3210D_F03,SB10 중삭/A2.H,undetermined,rotary_only,4
+program,26M3210D_F03,SB10 중삭/A2.H,undetermined,unresolved_position,9
+program,26M3210D_F03,SB10 중삭/A3.H,undetermined,rotary_only,4
+program,26M3210D_F03,SB10 중삭/A3.H,undetermined,unresolved_position,10
+program,26M3210D_F03,SB10 중삭/A4.H,undetermined,rotary_only,4
+program,26M3210D_F03,SB10 중삭/A4.H,undetermined,unresolved_position,10
+program,26M3210D_F03,보정/P17.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/P17.H,undetermined,unresolved_position,9
+program,26M3210D_F03,보정/P50.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/P50.H,undetermined,unresolved_position,9
+program,26M3210D_F03,보정/P51.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/P51.H,undetermined,unresolved_position,9
+program,26M3210D_F03,보정/P54.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/P54.H,undetermined,unresolved_position,9
+program,26M3210D_F03,보정/S23.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S23.H,undetermined,unresolved_position,9
+program,26M3210D_F03,보정/S24.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S24.H,undetermined,unresolved_position,9
+program,26M3210D_F03,보정/S55.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S55.H,undetermined,unresolved_position,9
+program,26M3210D_F03,보정/S56.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S56.H,undetermined,unresolved_position,10
+program,26M3210D_F03,보정/S57.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S57.H,undetermined,unresolved_position,10
+program,26M3210D_F03,보정/S59.H,no_axis_change,zero_xyz_distance,2
+program,26M3210D_F03,보정/S59.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S59.H,undetermined,unresolved_position,12
+program,26M3210D_F03,보정/S60.H,no_axis_change,zero_xyz_distance,1
+program,26M3210D_F03,보정/S60.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S60.H,undetermined,unresolved_position,10
+program,26M3210D_F03,보정/S61.H,no_axis_change,zero_xyz_distance,2
+program,26M3210D_F03,보정/S61.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S61.H,undetermined,unresolved_position,12
+program,26M3210D_F03,보정/S62.H,no_axis_change,zero_xyz_distance,1
+program,26M3210D_F03,보정/S62.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S62.H,undetermined,unresolved_position,10
+program,26M3210D_F03,보정/S64.H,undetermined,rotary_only,4
+program,26M3210D_F03,보정/S64.H,undetermined,unresolved_position,9
+program,26M3210D_F03,"살제거,도피/A31.H",undetermined,rotary_only,4
+program,26M3210D_F03,"살제거,도피/A31.H",undetermined,unresolved_position,9
+program,26M3210D_F03,"살제거,도피/A33.H",undetermined,rotary_only,4
+program,26M3210D_F03,"살제거,도피/A33.H",undetermined,unresolved_position,9
+program,26M3210D_F03,"살제거,도피/A35.H",undetermined,rotary_only,4
+program,26M3210D_F03,"살제거,도피/A35.H",undetermined,unresolved_position,10
+program,26M3210D_F03,"살제거,도피/A37.H",undetermined,rotary_only,4
+program,26M3210D_F03,"살제거,도피/A37.H",undetermined,unresolved_position,10
+program,26M3210D_F03,"살제거,도피/A40.H",undetermined,rotary_only,4
+program,26M3210D_F03,"살제거,도피/A40.H",undetermined,unresolved_position,9
+program,26M3210D_F03,"살제거,도피/A42.H",undetermined,rotary_only,4
+program,26M3210D_F03,"살제거,도피/A42.H",undetermined,unresolved_position,10
+program,26M3210D_F03,"살제거,도피/A44.H",undetermined,rotary_only,4
+program,26M3210D_F03,"살제거,도피/A44.H",undetermined,unresolved_position,10
+program,26M3210D_F03,코너중삭/A10.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A10.H,undetermined,unresolved_position,10
+program,26M3210D_F03,코너중삭/A13.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A13.H,undetermined,unresolved_position,9
+program,26M3210D_F03,코너중삭/A14.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A14.H,undetermined,unresolved_position,9
+program,26M3210D_F03,코너중삭/A15.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A15.H,undetermined,unresolved_position,10
+program,26M3210D_F03,코너중삭/A17.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A17.H,undetermined,unresolved_position,10
+program,26M3210D_F03,코너중삭/A20.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A20.H,undetermined,unresolved_position,9
+program,26M3210D_F03,코너중삭/A21.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A21.H,undetermined,unresolved_position,9
+program,26M3210D_F03,코너중삭/A22.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A22.H,undetermined,unresolved_position,10
+program,26M3210D_F03,코너중삭/A26.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A26.H,undetermined,unresolved_position,10
+program,26M3210D_F03,코너중삭/A6.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A6.H,undetermined,unresolved_position,9
+program,26M3210D_F03,코너중삭/A7.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A7.H,undetermined,unresolved_position,9
+program,26M3210D_F03,코너중삭/A8.H,undetermined,rotary_only,4
+program,26M3210D_F03,코너중삭/A8.H,undetermined,unresolved_position,10
+work_order,26M3210D_F03,,no_axis_change,zero_xyz_distance,6
+work_order,26M3210D_F03,,undetermined,rotary_only,260
+work_order,26M3210D_F03,,undetermined,unresolved_position,620
+program,26M3710Z_F03,FORCE/16R2/SR2.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/16R2/SR2.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/16R2/SR3.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/16R2/SR3.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/16R2/SR4.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/16R2/SR4.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P1.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P1.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P19.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P19.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P24.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P24.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P31.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P31.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P33.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P33.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P42.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P42.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P46.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P46.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/P/P5.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P5.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P50.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P50.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/P/P54.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P54.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/P/P55.H,no_axis_change,zero_xyz_distance,1
+program,26M3710Z_F03,FORCE/P/P55.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P55.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/P/P56.H,no_axis_change,zero_xyz_distance,1
+program,26M3710Z_F03,FORCE/P/P56.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P56.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/P/P57.H,no_axis_change,zero_xyz_distance,1
+program,26M3710Z_F03,FORCE/P/P57.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P57.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/P/P58.H,no_axis_change,zero_xyz_distance,1
+program,26M3710Z_F03,FORCE/P/P58.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/P/P58.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/SB10/A1.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/SB10/A1.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/SB10/A2.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/SB10/A2.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/SB10/A3.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/SB10/A3.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/SB10살제거/A18.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/SB10살제거/A18.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/SB10살제거/A20.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/SB10살제거/A20.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB1.5/A23.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB1.5/A23.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB1.5/A25.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB1.5/A25.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB2/A13.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB2/A13.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB2/A15.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB2/A15.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB2/A16.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB2/A16.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/TB4/A11.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB4/A11.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB4/A9.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB4/A9.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB6/A5.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB6/A5.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB6/A6.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB6/A6.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/TB6/A7.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/TB6/A7.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A11.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A11.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A13.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A13.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A15.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A15.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A16.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A16.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/무인/A18.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A18.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A20.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A20.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A23.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A23.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A25.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A25.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A5.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A5.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A6.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A6.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A7.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A7.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/무인/A9.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/무인/A9.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/보정/B1.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/B1.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/보정/S40.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S40.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/보정/S41.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S41.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/보정/S42.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S42.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/보정/S44.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S44.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/보정/S45.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S45.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/보정/S46.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S46.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/보정/S47.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S47.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/보정/S48.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S48.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/보정/S49.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/보정/S49.H,undetermined,unresolved_position,10
+program,26M3710Z_F03,FORCE/정삭/S1.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S1.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S10.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S10.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S12.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S12.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S15.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S15.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S19.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S19.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S22.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S22.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S3.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S3.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S5.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S5.H,undetermined,unresolved_position,9
+program,26M3710Z_F03,FORCE/정삭/S8.H,undetermined,rotary_only,4
+program,26M3710Z_F03,FORCE/정삭/S8.H,undetermined,unresolved_position,9
+work_order,26M3710Z_F03,,no_axis_change,zero_xyz_distance,4
+work_order,26M3710Z_F03,,undetermined,rotary_only,252
+work_order,26M3710Z_F03,,undetermined,unresolved_position,581
+program,26M4230D_F03,10볼 인너부 정삭/A55.H,undetermined,rotary_only,4
+program,26M4230D_F03,10볼 인너부 정삭/A55.H,undetermined,unresolved_position,10
+program,26M4230D_F03,10볼 인너부 정삭/A58.H,undetermined,rotary_only,4
+program,26M4230D_F03,10볼 인너부 정삭/A58.H,undetermined,unresolved_position,10
+program,26M4230D_F03,10볼 인너부 정삭/A60.H,undetermined,rotary_only,4
+program,26M4230D_F03,10볼 인너부 정삭/A60.H,undetermined,unresolved_position,10
+program,26M4230D_F03,10볼 인너부 정삭/A63.H,undetermined,rotary_only,4
+program,26M4230D_F03,10볼 인너부 정삭/A63.H,undetermined,unresolved_position,10
+program,26M4230D_F03,10볼 인너부 정삭/A65.H,undetermined,rotary_only,4
+program,26M4230D_F03,10볼 인너부 정삭/A65.H,undetermined,unresolved_position,9
+program,26M4230D_F03,16R2/P1.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/P1.H,undetermined,unresolved_position,9
+program,26M4230D_F03,16R2/SR2.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR2.H,undetermined,unresolved_position,9
+program,26M4230D_F03,16R2/SR3.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR3.H,undetermined,unresolved_position,9
+program,26M4230D_F03,16R2/SR4.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR4.H,undetermined,unresolved_position,9
+program,26M4230D_F03,16R2/SR5.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR5.H,undetermined,unresolved_position,9
+program,26M4230D_F03,16R2/SR6.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR6.H,undetermined,unresolved_position,10
+program,26M4230D_F03,16R2/SR7.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR7.H,undetermined,unresolved_position,10
+program,26M4230D_F03,16R2/SR8.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR8.H,undetermined,unresolved_position,10
+program,26M4230D_F03,16R2/SR9.H,undetermined,rotary_only,4
+program,26M4230D_F03,16R2/SR9.H,undetermined,unresolved_position,10
+program,26M4230D_F03,3축정삭/S111.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S111.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S19.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S19.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S21.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S21.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S222.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S222.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S23.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S23.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S25.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S25.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S28.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S28.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S30.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S30.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S32.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S32.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S333.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S333.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S34.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S34.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S42.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S42.H,undetermined,unresolved_position,9
+program,26M4230D_F03,3축정삭/S43.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S43.H,undetermined,unresolved_position,10
+program,26M4230D_F03,3축정삭/S44.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S44.H,undetermined,unresolved_position,10
+program,26M4230D_F03,3축정삭/S444.H,undetermined,rotary_only,4
+program,26M4230D_F03,3축정삭/S444.H,undetermined,unresolved_position,9
+program,26M4230D_F03,A+30정삭/S1.H,undetermined,rotary_only,4
+program,26M4230D_F03,A+30정삭/S1.H,undetermined,unresolved_position,10
+program,26M4230D_F03,A+30정삭/S4.H,undetermined,rotary_only,4
+program,26M4230D_F03,A+30정삭/S4.H,undetermined,unresolved_position,10
+program,26M4230D_F03,A+30정삭/S7.H,undetermined,rotary_only,4
+program,26M4230D_F03,A+30정삭/S7.H,undetermined,unresolved_position,10
+program,26M4230D_F03,A-30 정삭/S10.H,undetermined,rotary_only,4
+program,26M4230D_F03,A-30 정삭/S10.H,undetermined,unresolved_position,10
+program,26M4230D_F03,A-30 정삭/S13.H,undetermined,rotary_only,4
+program,26M4230D_F03,A-30 정삭/S13.H,undetermined,unresolved_position,10
+program,26M4230D_F03,A-30 정삭/S16.H,undetermined,rotary_only,4
+program,26M4230D_F03,A-30 정삭/S16.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/P1.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P1.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P2.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P2.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P23.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P23.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P24.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P24.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P28.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P28.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P33.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P33.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P38.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P38.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P43.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P43.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P45.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P45.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P52.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P52.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P56.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P56.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/P7.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/P7.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/PP1.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP1.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP12.H,no_axis_change,zero_xyz_distance,2
+program,26M4230D_F03,P/PP12.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP12.H,undetermined,unresolved_position,12
+program,26M4230D_F03,P/PP13.H,no_axis_change,zero_xyz_distance,2
+program,26M4230D_F03,P/PP13.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP13.H,undetermined,unresolved_position,12
+program,26M4230D_F03,P/PP15.H,no_axis_change,zero_xyz_distance,1
+program,26M4230D_F03,P/PP15.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP15.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP16.H,no_axis_change,zero_xyz_distance,1
+program,26M4230D_F03,P/PP16.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP16.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP2.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP2.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP3.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP3.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP4.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP4.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP5.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP5.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP6.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP6.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP7.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP7.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/PP8.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/PP8.H,undetermined,unresolved_position,10
+program,26M4230D_F03,P/포켓정삭무인/P35.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/포켓정삭무인/P35.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/포켓정삭무인/P36.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/포켓정삭무인/P36.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/포켓정삭무인/P46.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/포켓정삭무인/P46.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/포켓정삭무인/P49.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/포켓정삭무인/P49.H,undetermined,unresolved_position,9
+program,26M4230D_F03,P/포켓정삭무인/P53.H,undetermined,rotary_only,4
+program,26M4230D_F03,P/포켓정삭무인/P53.H,undetermined,unresolved_position,9
+program,26M4230D_F03,SB10 살제거/A38.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10 살제거/A38.H,undetermined,unresolved_position,9
+program,26M4230D_F03,SB10 살제거/A40.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10 살제거/A40.H,undetermined,unresolved_position,9
+program,26M4230D_F03,SB10 살제거/A46.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10 살제거/A46.H,undetermined,unresolved_position,10
+program,26M4230D_F03,SB10 살제거/A50.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10 살제거/A50.H,undetermined,unresolved_position,10
+program,26M4230D_F03,SB10/A1.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A1.H,undetermined,unresolved_position,9
+program,26M4230D_F03,SB10/A2.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A2.H,undetermined,unresolved_position,9
+program,26M4230D_F03,SB10/A3.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A3.H,undetermined,unresolved_position,9
+program,26M4230D_F03,SB10/A4.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A4.H,undetermined,unresolved_position,9
+program,26M4230D_F03,SB10/A5.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A5.H,undetermined,unresolved_position,10
+program,26M4230D_F03,SB10/A6.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A6.H,undetermined,unresolved_position,10
+program,26M4230D_F03,SB10/A7.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A7.H,undetermined,unresolved_position,10
+program,26M4230D_F03,SB10/A8.H,undetermined,rotary_only,4
+program,26M4230D_F03,SB10/A8.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB2/A29.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A29.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB2/A30.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A30.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB2/A31.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A31.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB2/A32.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A32.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB2/A33.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A33.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB2/A34.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A34.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB2/A35.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A35.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB2/A36.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB2/A36.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB4/A20.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB4/A20.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB4/A21.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB4/A21.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB4/A22.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB4/A22.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB4/A23.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB4/A23.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB4/A24.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB4/A24.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB4/A26.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB4/A26.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB6/A10.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB6/A10.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB6/A12.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB6/A12.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB6/A13.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB6/A13.H,undetermined,unresolved_position,9
+program,26M4230D_F03,TB6/A15.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB6/A15.H,undetermined,unresolved_position,10
+program,26M4230D_F03,TB6/A17.H,undetermined,rotary_only,4
+program,26M4230D_F03,TB6/A17.H,undetermined,unresolved_position,10
+program,26M4230D_F03,금요일무인/A30.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A30.H,undetermined,unresolved_position,9
+program,26M4230D_F03,금요일무인/A31.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A31.H,undetermined,unresolved_position,9
+program,26M4230D_F03,금요일무인/A32.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A32.H,undetermined,unresolved_position,9
+program,26M4230D_F03,금요일무인/A33.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A33.H,undetermined,unresolved_position,10
+program,26M4230D_F03,금요일무인/A34.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A34.H,undetermined,unresolved_position,10
+program,26M4230D_F03,금요일무인/A35.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A35.H,undetermined,unresolved_position,10
+program,26M4230D_F03,금요일무인/A36.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A36.H,undetermined,unresolved_position,10
+program,26M4230D_F03,금요일무인/A38.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A38.H,undetermined,unresolved_position,9
+program,26M4230D_F03,금요일무인/A40.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A40.H,undetermined,unresolved_position,9
+program,26M4230D_F03,금요일무인/A46.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A46.H,undetermined,unresolved_position,10
+program,26M4230D_F03,금요일무인/A50.H,undetermined,rotary_only,4
+program,26M4230D_F03,금요일무인/A50.H,undetermined,unresolved_position,10
+work_order,26M4230D_F03,,no_axis_change,zero_xyz_distance,6
+work_order,26M4230D_F03,,undetermined,rotary_only,424
+work_order,26M4230D_F03,,undetermined,unresolved_position,1006
+program,26M4800D_F03,FORCE/16R2/SR2.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/16R2/SR2.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/16R2/SR3.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/16R2/SR3.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/16R2/SR4.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/16R2/SR4.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/16R2/SR5.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/16R2/SR5.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/3축정삭/S1.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/3축정삭/S1.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/3축정삭/S17.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/3축정삭/S17.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/3축정삭/S19.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/3축정삭/S19.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/3축정삭/S29.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/3축정삭/S29.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/3축정삭/S3.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/3축정삭/S3.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/3축정삭/S30.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/3축정삭/S30.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A+30/S11.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A+30/S11.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/A+30/S24.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A+30/S24.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/A+30/S33.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A+30/S33.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/A+30/S6.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A+30/S6.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/A-30/S26.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S26.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/A-30/S34.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S34.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/A-30/S36.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S36.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/A-30/S57.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S57.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A-30/S60.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S60.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A-30/S61.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S61.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A-30/S62.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S62.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A-30/S63.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S63.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A-30/S64.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S64.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A-30/S65.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S65.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/A-30/S8.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/A-30/S8.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/P/P1.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P1.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/P19.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P19.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/P20.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P20.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/P22.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P22.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/P32.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P32.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/P34.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P34.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/P36.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P36.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/P6.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/P6.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/S63.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/S63.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/P/S64.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/S64.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/P/S66.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/S66.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/P/S68.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/S68.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/S69.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/S69.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/P/S70.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/P/S70.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/S/S47.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/S/S47.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/S/S50.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/S/S50.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/S/S51.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/S/S51.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/S/S53.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/S/S53.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/S/S54.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/S/S54.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/S/S55.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/S/S55.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/SB10/A1.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/SB10/A1.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/SB10/A2.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/SB10/A2.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/SB10/A3.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/SB10/A3.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/SB10/A4.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/SB10/A4.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/TB2/A20.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB2/A20.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/TB2/A21.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB2/A21.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/TB2/A22.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB2/A22.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/TB2/A23.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB2/A23.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/TB4/A12.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB4/A12.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/TB4/A13.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB4/A13.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/TB4/A15.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB4/A15.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/TB4/A17.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB4/A17.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/TB6/A10.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB6/A10.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/TB6/A6.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB6/A6.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/TB6/A7.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB6/A7.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/TB6/A9.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/TB6/A9.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/리브중정삭/S44.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/리브중정삭/S44.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/리브중정삭/S45.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/리브중정삭/S45.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/살제거/A25.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/살제거/A25.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/살제거/A27.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/살제거/A27.H,undetermined,unresolved_position,9
+program,26M4800D_F03,FORCE/살제거/A29.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/살제거/A29.H,undetermined,unresolved_position,10
+program,26M4800D_F03,FORCE/살제거/A31.H,undetermined,rotary_only,4
+program,26M4800D_F03,FORCE/살제거/A31.H,undetermined,unresolved_position,10
+work_order,26M4800D_F03,,undetermined,rotary_only,268
+work_order,26M4800D_F03,,undetermined,unresolved_position,628
+overall,,,no_axis_change,zero_xyz_distance,16
+overall,,,undetermined,rotary_only,1608
+overall,,,undetermined,unresolved_position,3773

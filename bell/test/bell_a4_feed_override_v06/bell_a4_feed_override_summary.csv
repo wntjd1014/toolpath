@@ -1,0 +1,3 @@
+﻿work_order,program_id,feed_override_percent,v06_target_minutes,windows,actual_minutes,bell_minutes,coverage_pct,error_minutes,error_pct,wape_pct
+26M3210D_F03,A-30 정삭/A4.H,100,548.1,469,449.81666667,560.25905135,82.06835736,110.44238468,24.55275513,24.89910713
+26M3210D_F03,A-30 정삭/A4.H,150,548.1,469,449.81666667,433.58721725,82.06835736,-16.22944941,-3.60801425,4.96199821
