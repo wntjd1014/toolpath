@@ -148,7 +148,7 @@ def main():
     parser.add_argument("--project-root", type=Path, default=ROOT)
     parser.add_argument("--continuous-root", type=Path)
     parser.add_argument("--work-order", choices=WORK_ORDERS, help="평가할 작업번호 하나. 생략하면 다섯 회차를 평가")
-    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--output-dir", type=Path, help="작업번호별 결과를 저장할 실험 방식 폴더")
     parser.add_argument("--short-mm", type=float, default=0.10)
     parser.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
@@ -160,10 +160,8 @@ def main():
 
     tests = args.project_root / "bell/test"
     inputs = args.continuous_root or tests / "bell_continuous"
-    result_name = "bell_continuous_short_segment_calibration_v06"
-    if args.work_order:
-        result_name += f"_{args.work_order}"
-    output = args.output_dir or tests / result_name
+    output_root = args.output_dir or tests / "bell_continuous_short_segment_calibration_v06"
+    output = output_root / args.work_order if args.work_order else output_root
     if output.exists():
         parser.error(f"출력 폴더가 이미 있습니다. {output}")
 
@@ -175,10 +173,6 @@ def main():
     holdouts = (args.work_order,) if args.work_order else WORK_ORDERS
     folds = {job: compare_short_segments(programs, job) for job in holdouts}
     reports = [summarize(rows, args.short_mm, job, info) for job, (rows, info) in folds.items()]
-    summaries = reports
-    if not args.work_order:
-        overall = summarize([row for rows, _ in folds.values() for row in rows], args.short_mm)
-        summaries = [overall, *reports]
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
@@ -191,8 +185,12 @@ def main():
             folder.mkdir()
             bell.write_rows(folder / "program_comparison.csv", rows, tuple(rows[0]))
             bell.write_rows(folder / "wape_summary.csv", [report], tuple(report))
-        bell.write_rows(stage / "wape_summary.csv", summaries, tuple(reports[0]))
-        stage.rename(output)
+        if args.work_order:
+            (stage / args.work_order).rename(output)
+        else:
+            overall = summarize([row for rows, _ in folds.values() for row in rows], args.short_mm)
+            bell.write_rows(stage / "wape_summary.csv", [overall, *reports], tuple(reports[0]))
+            stage.rename(output)
     print(output, flush=True)
 
 
