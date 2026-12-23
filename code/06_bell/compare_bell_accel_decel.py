@@ -59,8 +59,8 @@ def ramp_side(moves, low, *, reverse=False):
     return low, distance, tuple(zip(distances, limits)), min(m.a for m in moves), min(m.j for m in moves)
 
 
-def side_profile(side, peak):
-    """최고속도에 닿는 Bell 전환을 배치하고 시간과 내부 연결 경계 수를 구한다."""
+def side_placement(side, peak):
+    """Bell 전환의 시작 위치, 최고속도 이동 여유와 연결 경계 수를 구한다."""
     low, length, boundaries, accel, jerk = side
     duration = bell.bell_time(low, peak, accel, jerk)
     ramp_length = (low + peak) * duration / 2
@@ -75,8 +75,18 @@ def side_profile(side, peak):
     tail = length - start - ramp_length
     if tail < 0 or (start > 0 and low == 0):
         return None
-    seconds = duration + (start / low if start else 0.0) + (tail / peak if peak > 0 else math.inf)
     carried = sum(start + bell.EPS < x < start + ramp_length - bell.EPS for x, _ in boundaries)
+    return duration, start, tail, carried
+
+
+def side_profile(side, peak):
+    """Bell 전환 배치에서 이동시간과 내부 연결 경계 수를 구한다."""
+    placement = side_placement(side, peak)
+    if placement is None:
+        return None
+    duration, start, tail, carried = placement
+    low = side[0]
+    seconds = duration + (start / low if start else 0.0) + (tail / peak if peak > 0 else math.inf)
     return seconds, carried
 
 
@@ -121,7 +131,7 @@ def peak_candidate(moves, speeds, first, pivot, last):
     return min(candidates, default=None)
 
 
-def motion_time(moves):
+def motion_time(moves, *, refine_peak=None):
     """기존 예측보다 짧은 가속·감속 연결만 적용하고 시간과 경계 수를 합산한다."""
     speeds = bell.boundary_speeds(moves)
     groups = iter(current_groups(moves, speeds))
@@ -137,6 +147,8 @@ def motion_time(moves):
                     and speeds[pivot] > max(speeds[first], speeds[last])):
                 candidate = peak_candidate(moves, speeds, first, pivot, last)
                 if candidate is not None and candidate[0] < seconds + next_seconds - bell.EPS:
+                    if refine_peak is not None:
+                        candidate = refine_peak(moves, speeds, first, pivot, last, candidate)
                     elapsed += candidate[0]
                     carried_total += candidate[1]
                     left = next(groups, None)
@@ -149,7 +161,7 @@ def motion_time(moves):
     return elapsed, carried_total
 
 
-def compare_job(root, work_order, reference_root):
+def compare_job(root, work_order, reference_root, *, predict_motion=motion_time):
     """기존 Bell 기준의 동일 프로그램과 v06 실측으로 두 결과를 비교한다."""
     run = root / f"bell/test/bell_corner_supplier_v06/corner_1.0/{work_order}/run_001/estimate"
     analysis = root / "analysis"
@@ -189,7 +201,7 @@ def compare_job(root, work_order, reference_root):
         parsed_name, moves, _, _ = bell.read_segments(blocks, events, 0.0, keep_blocks=False)
         if parsed_name.casefold() != stem.casefold():
             raise ValueError(f"파싱 파일명과 내부 프로그램명이 다릅니다. {blocks}")
-        seconds, carried = motion_time(moves)
+        seconds, carried = predict_motion(moves)
         if not math.isfinite(seconds) or seconds <= 0:
             raise ValueError(f"{work_order}: 이동시간이 유효하지 않습니다. {name}")
         predicted = seconds / 60 + dwell
