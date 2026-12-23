@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import estimate_bell_time as bell
-from compare_bell_continuous_connection_calibration import compare_connections, read_programs
+from compare_bell_continuous_connection_calibration import TRAINING_FIELDS, compare_connections, read_programs
 from compare_bell_continuous_segment_calibration import ROOT, WORK_ORDERS, fit_segment_adjustment
 
 
@@ -112,6 +112,8 @@ def summarize(rows, short_mm, job="", training=None):
     summary["short_segment_minus_current_wape_pp"] = (
         summary["short_segment_adjusted_wape_pct"] - summary["connection_adjusted_wape_pct"]
     )
+    summary.update(dict.fromkeys((*TRAINING_FIELDS, "short_segment_ratio_center", "short_segment_ratio_slope",
+                                  "short_segment_ratio_min", "short_segment_ratio_max")))
     summary.update(training or {})
     return summary
 
@@ -131,6 +133,9 @@ def self_check():
     assert math.isclose(rows[0]["short_segment_adjusted_minutes"], 8.0)
     assert rows[0]["short_segment_ratio"] == 0.8
     assert rows[0]["outside_short_segment_training_range"] == 1
+    overall = summarize(rows, 0.10)
+    report = summarize(rows, 0.10, "test", fitted)
+    assert overall.keys() == report.keys() and overall["training_work_orders"] is None
     programs["test"][0]["v06_actual_minutes"] = 700.0
     changed, changed_fit = compare_short_segments(programs, "test")
     assert changed_fit == fitted
@@ -138,10 +143,11 @@ def self_check():
 
 
 def main():
-    """다섯 작업번호를 평가하고 기존 방식의 결과 폴더 구조로 저장한다."""
+    """지정한 작업번호 또는 전체를 평가하고 작업번호별 결과를 저장한다."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-root", type=Path, default=ROOT)
     parser.add_argument("--continuous-root", type=Path)
+    parser.add_argument("--work-order", choices=WORK_ORDERS, help="평가할 작업번호 하나. 생략하면 다섯 회차를 평가")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--short-mm", type=float, default=0.10)
     parser.add_argument("--self-check", action="store_true")
@@ -154,7 +160,10 @@ def main():
 
     tests = args.project_root / "bell/test"
     inputs = args.continuous_root or tests / "bell_continuous"
-    output = args.output_dir or tests / "bell_continuous_short_segment_calibration_v06"
+    result_name = "bell_continuous_short_segment_calibration_v06"
+    if args.work_order:
+        result_name += f"_{args.work_order}"
+    output = args.output_dir or tests / result_name
     if output.exists():
         parser.error(f"출력 폴더가 이미 있습니다. {output}")
 
@@ -163,9 +172,13 @@ def main():
                       job, args.short_mm)
         for job in WORK_ORDERS
     }
-    folds = {job: compare_short_segments(programs, job) for job in WORK_ORDERS}
+    holdouts = (args.work_order,) if args.work_order else WORK_ORDERS
+    folds = {job: compare_short_segments(programs, job) for job in holdouts}
     reports = [summarize(rows, args.short_mm, job, info) for job, (rows, info) in folds.items()]
-    overall = summarize([row for rows, _ in folds.values() for row in rows], args.short_mm)
+    summaries = reports
+    if not args.work_order:
+        overall = summarize([row for rows, _ in folds.values() for row in rows], args.short_mm)
+        summaries = [overall, *reports]
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
@@ -178,7 +191,7 @@ def main():
             folder.mkdir()
             bell.write_rows(folder / "program_comparison.csv", rows, tuple(rows[0]))
             bell.write_rows(folder / "wape_summary.csv", [report], tuple(report))
-        bell.write_rows(stage / "wape_summary.csv", [overall, *reports], tuple(reports[0]))
+        bell.write_rows(stage / "wape_summary.csv", summaries, tuple(reports[0]))
         stage.rename(output)
     print(output, flush=True)
 
