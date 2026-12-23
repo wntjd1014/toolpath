@@ -1,0 +1,2 @@
+﻿scope,work_order,training_work_orders,training_programs,training_actual_minutes,training_original_minutes,calibration_factor,compared_programs,v06_actual_minutes,original_total_minutes,original_wape_pct,original_signed_error_pct,calibrated_total_minutes,calibrated_wape_pct,calibrated_signed_error_pct,wape_change_pp
+work_order,26M2270D_F03,"26M3210D_F03,26M3710Z_F03,26M4230D_F03,26M4800D_F03",229,55924.583500,64355.766572,0.868991,92,17425.150200,19741.150113,13.433770,13.291133,17154.882254,5.556429,-1.551022,-7.877341
