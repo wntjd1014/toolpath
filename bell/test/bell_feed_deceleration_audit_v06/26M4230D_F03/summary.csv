@@ -1,0 +1,5 @@
+﻿work_order,intensity_group,job_median_intensity,programs,over_programs,under_programs,exact_programs,actual_minutes,signed_error_minutes,signed_error_pct,absolute_error_minutes,wape_pct,job_absolute_error_share_pct,overall_absolute_error_share_pct
+26M4230D_F03,all,284.612338,69,37,32,0,21062.783400,373.158460,1.771648,835.946094,3.968830,100.000000,20.396304
+26M4230D_F03,above_median,284.612338,32,15,17,0,11851.383400,106.270088,0.896689,442.882462,3.736968,52.979787,10.805919
+26M4230D_F03,at_or_below_median,284.612338,33,22,11,0,9204.500000,273.681700,2.973347,386.270304,4.196538,46.207561,9.424635
+26M4230D_F03,no_eligible_pairs,284.612338,4,0,4,0,6.900000,-6.793328,-98.454029,6.793328,98.454029,0.812651,0.165751
