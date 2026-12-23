@@ -1,0 +1,14 @@
+﻿scope,work_order,event_type,programs_with_event,stop_event_rows
+work_order,26M4230D_F03,ALL,106,1258
+work_order,26M4230D_F03,CALL_LABEL,106,424
+work_order,26M4230D_F03,CYCLE_CALL,4,8
+work_order,26M4230D_F03,PLANE,106,414
+work_order,26M4230D_F03,PROGRAM_CALL,60,60
+work_order,26M4230D_F03,TOOL_CALL,106,106
+work_order,26M4230D_F03,M00,0,0
+work_order,26M4230D_F03,M01,0,0
+work_order,26M4230D_F03,M02,0,0
+work_order,26M4230D_F03,M05,106,106
+work_order,26M4230D_F03,M06,0,0
+work_order,26M4230D_F03,M17,93,140
+work_order,26M4230D_F03,M30,0,0

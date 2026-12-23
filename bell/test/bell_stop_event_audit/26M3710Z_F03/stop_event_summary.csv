@@ -1,0 +1,14 @@
+﻿scope,work_order,event_type,programs_with_event,stop_event_rows
+work_order,26M3710Z_F03,ALL,63,698
+work_order,26M3710Z_F03,CALL_LABEL,63,252
+work_order,26M3710Z_F03,CYCLE_CALL,4,4
+work_order,26M3710Z_F03,PLANE,63,217
+work_order,26M3710Z_F03,PROGRAM_CALL,33,33
+work_order,26M3710Z_F03,TOOL_CALL,63,66
+work_order,26M3710Z_F03,M00,0,0
+work_order,26M3710Z_F03,M01,0,0
+work_order,26M3710Z_F03,M02,0,0
+work_order,26M3710Z_F03,M05,63,63
+work_order,26M3710Z_F03,M06,0,0
+work_order,26M3710Z_F03,M17,54,63
+work_order,26M3710Z_F03,M30,0,0
