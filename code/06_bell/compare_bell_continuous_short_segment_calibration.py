@@ -62,9 +62,11 @@ def compare_short_segments(programs, holdout):
     spread = math.fsum(variance)
     slope = math.fsum(covariance) / spread if spread > 0 else 0.0
 
+    holdout_by_id = {bell.normalize_id(row["program_id"]): row for row in programs[holdout]}
     details = []
     for row in baseline:
-        ratio = row["short_segment_ratio"]
+        features = holdout_by_id[bell.normalize_id(row["program_id"])]
+        ratio = features["short_segment_ratio"]
         # shortcut: 학습 범위 밖의 비중에는 가장 가까운 끝점의 보정을 적용한다.
         used = min(max(ratio, lower), upper)
         factor = row["connection_adjusted_factor"] + slope * (used - center)
@@ -73,6 +75,7 @@ def compare_short_segments(programs, holdout):
             raise ValueError(f"{holdout}/{row['program_id']}: 추가 보정 후 예측시간이 유효하지 않습니다.")
         details.append({
             **row,
+            "short_segment_ratio": ratio,
             "short_segment_ratio_used": used,
             "outside_short_segment_training_range": int(used != ratio),
             "short_segment_adjusted_factor": factor,
@@ -126,6 +129,7 @@ def self_check():
     rows, fitted = compare_short_segments(programs, "test")
     assert math.isclose(rows[0]["connection_adjusted_minutes"], 9.0)
     assert math.isclose(rows[0]["short_segment_adjusted_minutes"], 8.0)
+    assert rows[0]["short_segment_ratio"] == 0.8
     assert rows[0]["outside_short_segment_training_range"] == 1
     programs["test"][0]["v06_actual_minutes"] = 700.0
     changed, changed_fit = compare_short_segments(programs, "test")
