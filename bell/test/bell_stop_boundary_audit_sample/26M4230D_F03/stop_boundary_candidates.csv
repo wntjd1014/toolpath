@@ -1,0 +1,8 @@
+﻿work_order,program_id,event_type,event_file_line,event_nc_label,event_raw_text,before_nc_label,after_nc_label,screen_status
+26M4230D_F03,3축정삭/S23.H,PLANE_STAY,26,18,18 PLANE RESET STAY,,,no_adjacent_motion_pair
+26M4230D_F03,3축정삭/S23.H,PLANE_STAY,38,29,29 PLANE SPATIAL SPA0 SPB0 SPC0 STAY SEQ+ TABLE ROT,,,no_adjacent_motion_pair
+26M4230D_F03,3축정삭/S23.H,CALL_LABEL,41,32,32 CALL LBL 1,,,no_adjacent_motion_pair
+26M4230D_F03,3축정삭/S23.H,CALL_LABEL,56,47,47 CALL LBL 1,,,no_adjacent_motion_pair
+26M4230D_F03,3축정삭/S23.H,CALL_LABEL,60,51,51 CALL LBL 2,,,no_adjacent_motion_pair
+26M4230D_F03,3축정삭/S23.H,PLANE_STAY,69,60,60 PLANE SPATIAL SPA0 SPB0 SPC0 STAY SEQ+ TABLE ROT,,,no_adjacent_motion_pair
+26M4230D_F03,3축정삭/S23.H,CALL_LABEL,891646,891637,891637 CALL LBL 1,,,no_adjacent_motion_pair

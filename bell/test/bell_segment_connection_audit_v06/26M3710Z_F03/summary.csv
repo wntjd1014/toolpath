@@ -1,0 +1,6 @@
+﻿work_order,segment_group,connection_group,job_median_planned_segments,job_median_connection_ratio,programs,over_programs,under_programs,exact_programs,actual_minutes,signed_error_minutes,signed_error_pct,absolute_error_minutes,wape_pct,job_absolute_error_share_pct,overall_absolute_error_share_pct
+26M3710Z_F03,all,all,254279.500000,0.207184,34,21,13,0,6666.483200,-93.358626,-1.400418,229.552710,3.443385,100.000000,5.600872
+26M3710Z_F03,at_or_below_median,at_or_below_median,254279.500000,0.207184,11,11,0,0,1267.749900,42.271027,3.334335,42.271027,3.334335,18.414519,1.031374
+26M3710Z_F03,at_or_below_median,above_median,254279.500000,0.207184,6,4,2,0,533.583300,4.600144,0.862123,16.874462,3.162479,7.351018,0.411721
+26M3710Z_F03,above_median,at_or_below_median,254279.500000,0.207184,6,1,5,0,2156.049900,-74.579054,-3.459060,81.719192,3.790227,35.599315,1.993872
+26M3710Z_F03,above_median,above_median,254279.500000,0.207184,11,5,6,0,2709.100100,-65.650743,-2.423341,88.688029,3.273708,38.635148,2.163905

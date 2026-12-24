@@ -1,0 +1,2 @@
+﻿scope,work_order,compared_programs,v06_actual_minutes,continuous_adjusted_total_minutes,continuous_wape_pct,continuous_signed_error_pct,boundary_adjusted_total_minutes,boundary_wape_pct,boundary_signed_error_pct,interior_adjusted_total_minutes,interior_wape_pct,interior_signed_error_pct,boundary_minus_continuous_wape_pp,interior_minus_continuous_wape_pp,interior_minus_boundary_wape_pp
+work_order,26M2270D_F03,92,17425.150200,17348.640367,5.195218,-0.439077,17338.704100,5.235179,-0.496100,17333.243268,5.305063,-0.527438,0.039961,0.109845,0.069884
