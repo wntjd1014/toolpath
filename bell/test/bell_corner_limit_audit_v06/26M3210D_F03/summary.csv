@@ -1,0 +1,5 @@
+﻿work_order,intensity_group,programs,over_programs,under_programs,exact_programs,actual_minutes,signed_error_minutes,signed_error_pct,absolute_error_minutes,wape_pct,job_absolute_error_share_pct,overall_absolute_error_share_pct,job_median_corner_limit_strength_pct
+26M3210D_F03,all,63,35,28,0,11653.650200,615.211299,5.279130,1127.897985,9.678495,100.000000,28.041055,18.671422
+26M3210D_F03,above_median,29,18,11,0,5519.750000,385.181270,6.978238,560.895632,10.161613,49.729288,13.944617,18.671422
+26M3210D_F03,at_or_below_median,30,17,13,0,6126.500200,237.084816,3.869825,559.947566,9.139762,49.645232,13.921047,18.671422
+26M3210D_F03,no_eligible_boundaries,4,0,4,0,7.400000,-7.054787,-95.334959,7.054787,95.334959,0.625481,0.175391,18.671422

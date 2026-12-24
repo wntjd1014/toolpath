@@ -1,0 +1,5 @@
+﻿work_order,intensity_group,programs,over_programs,under_programs,exact_programs,actual_minutes,signed_error_minutes,signed_error_pct,absolute_error_minutes,wape_pct,job_absolute_error_share_pct,overall_absolute_error_share_pct,job_median_corner_limit_strength_pct
+26M3710Z_F03,all,34,19,15,0,6666.483200,-105.556569,-1.583392,219.036951,3.285645,100.000000,5.445552,17.285021
+26M3710Z_F03,above_median,17,10,7,0,3400.083300,-12.963338,-0.381265,77.709266,2.285511,35.477697,1.931956,17.285021
+26M3710Z_F03,at_or_below_median,17,9,8,0,3266.399900,-92.593231,-2.834718,141.327685,4.326711,64.522303,3.513596,17.285021
+26M3710Z_F03,no_eligible_boundaries,0,0,0,0,0.000000,0.000000,,0.000000,,0.000000,0.000000,17.285021
