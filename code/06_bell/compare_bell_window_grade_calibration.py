@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -81,13 +82,43 @@ def igs_points(path):
     return points
 
 
-def match_igs_samples(points, blocks):
+def plane_events(events_path):
+    """NC 이벤트에서 지원 가능한 SPA 단축 작업평면 각도를 읽는다."""
+    changes = []
+    pattern = re.compile(r"\bSP([ABC])\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))", re.I)
+    for row in read_rows(events_path):
+        if (row.get("event_type") or "").upper() != "PLANE":
+            continue
+        body = (row.get("raw_text") or "").split(";", 1)[0].upper()
+        if re.search(r"\bPLANE\s+RESET\b", body):
+            angle = 0.0
+        elif re.search(r"\bPLANE\s+SPATIAL\b", body):
+            angles = {axis.upper(): float(value) for axis, value in pattern.findall(body)}
+            angle = angles["A"] if set(angles) == {"A", "B", "C"} and angles["B"] == 0 and angles["C"] == 0 else None
+        else:
+            angle = None
+        changes.append((int(row["line_no"]), angle))
+    return sorted(changes)
+
+
+def rotate_spa(point, angle):
+    """지원하는 SPA 단축 평면의 좌표를 X축 기준으로 회전한다."""
+    x, y, z = point
+    radians = math.radians(angle)
+    cosine, sine = math.cos(radians), math.sin(radians)
+    return tuple(round(value, 4) for value in (x, cosine * y - sine * z, sine * y + cosine * z))
+
+
+def match_igs_samples(points, blocks, events_path):
     """연속된 같은 색 IGS 점과 NC 방향 구간을 대조하고 모호한 후보를 제외한다."""
     candidates = defaultdict(list)
     for index, (first, second) in enumerate(zip(points, points[1:])):
         if first[1] == second[1] and first[1] in COLORS:
             candidates[(first[0], second[0])].append(index)
     hits = defaultdict(list)
+    changes = plane_events(events_path)
+    change_index = 0
+    angle = 0.0
     with blocks.open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             try:
@@ -97,7 +128,16 @@ def match_igs_samples(points, blocks):
                 line_no = int(row["line_no"])
             except (ValueError, TypeError):
                 continue
-            edge = (start, end)
+            while change_index < len(changes) and changes[change_index][0] <= line_no:
+                angle = changes[change_index][1]
+                change_index += 1
+            frame = (row.get("coordinate_frame_id") or "").upper()
+            if frame.startswith("M"):
+                edge = (start, end)
+            elif frame.startswith("W") and angle is not None:
+                edge = (rotate_spa(start, angle), rotate_spa(end, angle))
+            else:
+                continue
             if edge in candidates:
                 hits[edge].append((line_no, label, math.dist(start, end)))
 
@@ -196,7 +236,7 @@ def calculate_program(job, program, blocks, record, windows, saved, run):
     if set(base) != labels or any(not math.isclose(times[label][0], base[label], abs_tol=0.0001, rel_tol=0) for label in labels):
         raise ValueError(f"{job}/{program}: 기존 Bell 경계와 불일치")
 
-    samples, match_stats = match_igs_samples(igs_points(igs), blocks)
+    samples, match_stats = match_igs_samples(igs_points(igs), blocks, events_path)
     print(f"{job}/{program}: IGS 점 {match_stats['igs_points_total']}개 중 "
           f"제외 {match_stats['igs_points_excluded']}개, 모호 후보 {match_stats['igs_ambiguous_candidates']}개", flush=True)
     sample_labels = [sample[0] for sample in samples]
