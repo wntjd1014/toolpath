@@ -5,6 +5,7 @@ import hashlib
 import math
 import os
 import sys
+import time
 from tempfile import NamedTemporaryFile
 from pathlib import Path
 
@@ -84,15 +85,25 @@ def prepare_reference_run(analysis_root, work_orders, reference, datasets):
     return prepared
 
 
-def program_features(path, key, cache):
+def program_features(path, key, cache, *, timings=None):
     """Reuse valid cached features or calculate them directly from the NC."""
+    started = time.perf_counter()
     fingerprint = source_hash(path)
+    if timings is not None:
+        timings["hash_before_seconds"] = time.perf_counter() - started
     row = cache.get(key)
     if row is not None and row["source_hash"] == fingerprint:
         return row, False
     process = "/".join(key[1].split("/")[:-1])
-    features = summarize_program(path, process)
-    if source_hash(path) != fingerprint:
+    started = time.perf_counter()
+    features = summarize_program(path, process, timings=timings)
+    if timings is not None:
+        timings["parse_features_seconds"] = time.perf_counter() - started
+    started = time.perf_counter()
+    verified_hash = source_hash(path)
+    if timings is not None:
+        timings["hash_after_seconds"] = time.perf_counter() - started
+    if verified_hash != fingerprint:
         raise ValueError(f"NC file changed during parsing: {path}")
     missing = set(FEATURE_FIELDS) - features.keys()
     if missing:

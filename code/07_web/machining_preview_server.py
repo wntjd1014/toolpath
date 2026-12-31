@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import math
+import msvcrt
 import os
 import pickle
 import re
@@ -32,6 +33,8 @@ WORK_ROOT = Path(os.environ.get(
 HTML_PATH = Path(__file__).with_name("machining-time-preview.html")
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 UPLOAD_LOCK = Lock()
+TIMING_LOCK = Lock()
+PREDICTION_NO_CACHE = False
 INVALID_PATH_CHARS = re.compile(r'[\x00-\x1f:*?"<>|]')
 WINDOWS_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])", re.I)
 
@@ -57,10 +60,18 @@ from prediction_history import IDENTIFIER, history_folder, latest_results, read_
 # A release keeps its code and model locally and shares the deployment root's operation data.
 OPERATION_BASE = WORK_ROOT.parent.parent if WORK_ROOT.parent.name.casefold() == "releases" else WORK_ROOT
 OPERATION_ROOT = Path(os.environ.get("TOOLPATH_OPERATION_ROOT") or OPERATION_BASE / "toolpath_operation").expanduser().resolve()
-TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(OPERATION_ROOT)
+TRAINING_ANALYSIS_ROOT, FEATURE_CACHE_PATH = training_paths(
+    OPERATION_ROOT, analysis_root=os.environ.get("TOOLPATH_ANALYSIS_ROOT") or OPERATION_ROOT
+)
 MODEL_REGISTRY_ROOT = Path(os.environ.get("TOOLPATH_WEB_MODEL_ROOT") or
                            TRAINING_ANALYSIS_ROOT / "web_models").expanduser().resolve()
-DEFAULT_MODEL_VERSION = os.environ.get("TOOLPATH_DEFAULT_MODEL_VERSION", "run_5")
+DEFAULT_MODEL_FILE = WORK_ROOT / "default_model.txt"
+DEFAULT_MODEL_VERSION = os.environ.get("TOOLPATH_DEFAULT_MODEL_VERSION")
+if DEFAULT_MODEL_VERSION is None:
+    DEFAULT_MODEL_VERSION = (
+        DEFAULT_MODEL_FILE.read_text(encoding="utf-8-sig").strip()
+        if DEFAULT_MODEL_FILE.is_file() else "run_5"
+    )
 if not re.fullmatch(IDENTIFIER, DEFAULT_MODEL_VERSION):
     raise ValueError("TOOLPATH_DEFAULT_MODEL_VERSION에 유효한 모델 버전을 지정하세요.")
 MODEL_PATH = MODEL_REGISTRY_ROOT / "defaults" / DEFAULT_MODEL_VERSION / "linear_residual_extra_trees_with_process.pkl"
@@ -329,21 +340,59 @@ def predict_upload(stream, length, path):
     return {**result, "status": "predicted", "predicted_seconds": seconds}
 
 
-def predict_staged_program(source, relative_path, work_order, cache, model, *, progress=None):
+def predict_staged_program(source, relative_path, work_order, cache, model, *, progress=None, timings=None, no_cache=False):
     """Predict one staged NC program using the training pipeline's feature cache."""
+    started = time.perf_counter()
+    timings = timings if timings is not None else {}
+    timings["cache_status"] = "disabled" if no_cache else "unknown"
     program_id = normalize_program_id(relative_path)
     key = work_order.strip().upper(), program_id
-    features, refreshed = program_features(source, key, cache)
+    features, refreshed = program_features(source, key, {} if no_cache else cache, timings=timings)
+    if not no_cache:
+        timings["cache_status"] = "miss" if refreshed else "hit"
     validate_features(relative_path, features)
     if progress:
         progress("가공시간 계산")
     row = {**features, "process_folder": program_id.rpartition("/")[0],
            TIME_FEATURE: float(features[TIME_FEATURE])}
+    stage_started = time.perf_counter()
     _, minutes = predict_program(row, None, model)
-    if refreshed:
+    timings["model_predict_seconds"] = time.perf_counter() - stage_started
+    if refreshed and not no_cache:
+        stage_started = time.perf_counter()
         save_cache(FEATURE_CACHE_PATH, {key: features})
+        timings["cache_save_seconds"] = time.perf_counter() - stage_started
         cache[key] = features
+    timings["total_seconds"] = time.perf_counter() - started
+    print(f"[prediction_timing] work_order={work_order!r} program={relative_path!r} "
+          f"cache={timings['cache_status']} "
+          + " ".join(f"{name}={seconds:.4f}" for name, seconds in timings.items() if name.endswith('_seconds')),
+          flush=True)
     return minutes * 60
+
+
+def save_prediction_timing(row):
+    """Append one timing record while coordinating concurrent Windows processes."""
+    path = OPERATION_ROOT / "logs" / "prediction_timing.csv"
+    fields = ["recorded_at", "run_id", "work_order", "program_path", "file_size_bytes",
+              "model_version", "cache_status", "hash_before_seconds", "nc_parse_io_seconds",
+              "basic_features_seconds", "engineered_features_seconds", "parse_features_seconds",
+              "hash_after_seconds", "model_predict_seconds", "cache_save_seconds", "total_seconds",
+              "status", "error_message"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TIMING_LOCK, (path.parent / "prediction_timing.lock").open("a+b") as lock_file:
+        lock_file.seek(0)
+        msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+        try:
+            write_header = not path.exists() or path.stat().st_size == 0
+            with path.open("a", encoding="utf-8-sig", newline="") as output:
+                writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+                if write_header:
+                    writer.writeheader()
+                writer.writerow(row)
+        finally:
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def saved_training_features(analysis, reference, baseline):
@@ -909,11 +958,15 @@ def run_job(job, indices):
                 if model_version != job["model_version"] or model_digest(model_path) != job["model_digest"]:
                     raise ValueError("예측 모델이 변경되었습니다. 이전 모델을 복원하거나 새 예측을 시작하세요.")
                 model = load_model(model_path, job["model_digest"])
-                cache = read_program_index(FEATURE_CACHE_PATH) if FEATURE_CACHE_PATH.exists() else {}
+                cache = read_program_index(FEATURE_CACHE_PATH) if not PREDICTION_NO_CACHE and FEATURE_CACHE_PATH.exists() else {}
                 run_id = job["run_id"]
                 for index in indices:
                     row = job["files"][index]
                     started = time.time()
+                    timing_started = time.perf_counter()
+                    timings = {"cache_status": "disabled" if PREDICTION_NO_CACHE else "unknown"}
+                    timing_status = "failed"
+                    timing_error = ""
                     with JOB_LOCK:
                         job.update(current=row["path"], file_started=started, progress={"stage":"NC 특성 확인"})
                     try:
@@ -923,8 +976,10 @@ def run_job(job, indices):
                                 job["progress"] = {"stage":stage}
 
                         seconds = predict_staged_program(root / str(index), row["path"], job["work_order"], cache, model,
-                                                         progress=report_prediction)
+                                                         progress=report_prediction, timings=timings,
+                                                         no_cache=PREDICTION_NO_CACHE)
                     except Exception as exc:
+                        timing_error = f"{type(exc).__name__}: {exc}"
                         print(f"Queued prediction failed for {row['path']}: {exc!r}", file=sys.stderr, flush=True)
                         reason = str(exc) if isinstance(exc, ValueError) else "NC 전처리 또는 모델 실행 오류. 서버 로그를 확인하세요."
                         if isinstance(exc, KeyError):
@@ -934,6 +989,7 @@ def run_job(job, indices):
                         with JOB_LOCK:
                             row.update(state="failed", reason=reason)
                     else:
+                        timing_status = "success"
                         save_prediction(TRAINING_ANALYSIS_ROOT, job["work_order"], model_version,
                                         run_id, row["path"], seconds, None)
                         with JOB_LOCK:
@@ -941,6 +997,18 @@ def run_job(job, indices):
                             job["succeeded"] += 1
                             job["success_bytes"] += row["size"]
                             job["success_seconds"] += time.time() - started
+                    finally:
+                        timings.setdefault("total_seconds", time.perf_counter() - timing_started)
+                        try:
+                            save_prediction_timing({
+                                **timings, "recorded_at": datetime.now().astimezone().isoformat(),
+                                "run_id": run_id, "work_order": job["work_order"],
+                                "program_path": row["path"], "file_size_bytes": row["size"],
+                                "model_version": model_version, "status": timing_status,
+                                "error_message": timing_error,
+                            })
+                        except (OSError, csv.Error) as exc:
+                            print(f"Prediction timing CSV write failed: {exc!r}", file=sys.stderr, flush=True)
                     with JOB_LOCK:
                         job["processed"] += 1
                         job["remaining_bytes"] -= row["size"]
@@ -1691,9 +1759,12 @@ class PreviewHandler(BaseHTTPRequestHandler):
 
 def main():
     """Start the preview server on this computer."""
+    global PREDICTION_NO_CACHE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=PORT, help="Loopback HTTP port (default: %(default)s)")
+    parser.add_argument("--no-cache", action="store_true", help="웹 예측에서 Feature 캐시를 읽거나 저장하지 않음")
     args = parser.parse_args()
+    PREDICTION_NO_CACHE = args.no_cache
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if not HTML_PATH.is_file():

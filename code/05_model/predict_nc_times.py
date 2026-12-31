@@ -12,6 +12,7 @@ import csv
 import math
 import pickle
 import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -34,7 +35,7 @@ from train_model1 import UNKNOWN_PROCESS, normalize_process_name, predict, trans
 from train_model2_linear_residual import predict_model
 
 
-def summarize_program(path, process):
+def summarize_program(path, process, *, timings=None):
     """Compute the existing Model 1 and Model 2 inputs in one NC scan."""
     basic = summarize_basic_blocks({"a_commanded", "c_commanded", "move_distance_status", "coordinate_frame_id"})
     engineered = summarize_engineered_blocks(set())
@@ -43,26 +44,49 @@ def summarize_program(path, process):
     events = []
     feed_minutes = 0.0
     eligible_blocks = timed_blocks = 0
+    basic_seconds = engineered_seconds = callback_seconds = 0.0
 
     def accept_block(row):
         """Update both summaries and the nominal numeric-feed time."""
-        nonlocal feed_minutes, eligible_blocks, timed_blocks
+        nonlocal feed_minutes, eligible_blocks, timed_blocks, basic_seconds, engineered_seconds, callback_seconds
+        callback_started = time.perf_counter() if timings is not None else 0.0
         distance = to_float(row["move_distance"])
         feed = str(row["feed_rate"]).strip()
         numeric_feed = to_float(row["feed_rate"])
         block = row, distance, feed, numeric_feed
+        stage_started = time.perf_counter() if timings is not None else 0.0
         basic.send(block)
+        if timings is not None:
+            basic_seconds += time.perf_counter() - stage_started
+            stage_started = time.perf_counter()
         engineered.send(block)
+        if timings is not None:
+            engineered_seconds += time.perf_counter() - stage_started
         if row["move_distance_status"] != "rotary_only" and feed != "F MAX" and (distance is None or distance > 0):
             eligible_blocks += 1
             if distance is not None and numeric_feed is not None and numeric_feed > 0:
                 feed_minutes += distance / numeric_feed
                 timed_blocks += 1
+        if timings is not None:
+            callback_seconds += time.perf_counter() - callback_started
 
+    parse_started = time.perf_counter() if timings is not None else 0.0
     with path.open(encoding="latin-1", errors="replace") as source:
         metadata = parse_lines(source, source_path=path, on_block=accept_block, on_event=events.append)
+    if timings is not None:
+        timings["nc_parse_io_seconds"] = time.perf_counter() - parse_started - callback_seconds
+    stage_started = time.perf_counter() if timings is not None else 0.0
+    basic_result = basic.send(None)
+    if timings is not None:
+        basic_seconds += time.perf_counter() - stage_started
+        stage_started = time.perf_counter()
+    engineered_result = engineered.send(None)
+    if timings is not None:
+        engineered_seconds += time.perf_counter() - stage_started
+        timings["basic_features_seconds"] = basic_seconds
+        timings["engineered_features_seconds"] = engineered_seconds
     return assemble_program_row(
-        path, process, metadata, basic.send(None), engineered.send(None), aggregate_events(rows=events),
+        path, process, metadata, basic_result, engineered_result, aggregate_events(rows=events),
         feed_minutes, timed_blocks / eligible_blocks if eligible_blocks else "",
     )
 

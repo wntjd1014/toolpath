@@ -72,12 +72,17 @@ def effective_spindle(row: dict[str, str]) -> float | None:
     return to_float(row.get("spindle_speed") if value in (None, "") else value)
 
 
-def direction_from_row(row: dict[str, str]) -> tuple[tuple[float, float, float], float] | None:
+def direction_from_row(row: dict[str, str], distance: float | None = None) -> tuple[tuple[float, float, float], float] | None:
     """Return normalized XYZ direction and distance for one nonzero movement block."""
-    delta = tuple(to_float(row.get(f"delta_{axis}")) for axis in ("x", "y", "z"))
+    raw_delta = tuple(row.get(f"delta_{axis}") for axis in ("x", "y", "z"))
+    delta = tuple(to_float(value) for value in raw_delta)
     if any(value is None for value in delta):
         return None
-    length = math.sqrt(sum(value * value for value in delta))
+    # 직접 파싱한 computed 블록만 동일 좌표로 계산된 이동거리를 재사용한다.
+    if row.get("move_distance_status") == "computed" and distance is not None and distance >= 0 and all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in raw_delta):
+        length = distance
+    else:
+        length = math.sqrt(sum(value * value for value in delta))
     return (tuple(value / length for value in delta), length) if length > 0 else None
 
 
@@ -141,7 +146,7 @@ def summarize_engineered_blocks(_fields):
         if frame != previous_frame or row.get("move_distance_status") == "unresolved_position":
             previous_direction = None
         previous_frame = frame
-        direction_data = direction_from_row(row)
+        direction_data = direction_from_row(row, distance)
         if direction_data is not None:
             direction, direction_length = direction_data
             stats["xyz_move_count"] += 1
