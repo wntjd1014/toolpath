@@ -1,0 +1,4 @@
+﻿work_order,program_id,cycle_no,start_label,end_label,actual_seconds,bell_seconds,sample_count,igs_points_total,igs_points_excluded,igs_ambiguous_candidates,igs_coordinate_mode,igs_raw_matches,igs_rotated_matches,normal_distance_ratio,moderate_distance_ratio,strong_distance_ratio,severe_distance_ratio,rapid_distance_ratio
+26M2270D_F03,도피부/A999.H,1,71,1184,60.0,58.99175552243933,144,2559,1915,1263,raw,322,322,0.0,0.8580019094790474,0.0,0.14199809052095264,0.0
+26M2270D_F03,도피부/A999.H,1,1184,2330,61.0,60.6214910618623,140,2559,1915,1263,raw,322,322,0.0,0.8594898775723503,0.0,0.14051012242764963,0.0
+26M2270D_F03,도피부/A999.H,1,2330,2619,15.0,15.502363968069218,37,2559,1915,1263,raw,322,322,0.0,0.7737859215746459,0.09345705367562375,0.13275702474973036,0.0

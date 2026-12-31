@@ -1,0 +1,19 @@
+{
+  "work_order": "26M4230D_F03",
+  "program_id": "금요일무인/A50.H",
+  "code": {
+    "/home/aivill/toolpath/code/06_bell/compare_bell_window_grade_calibration.py": "fde38fb2bf464c080735a228a6e41950768e00e6c5f7017cf231db09cba3ca1d",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_time.py": "a78bddf913252811ce3cc17e860448e3798752eea3238cd90bbbf40f780d0369",
+    "/home/aivill/toolpath/code/06_bell/trace_3210_continuous_windows.py": "8807b39740a3707206152ef18731f5128891829d40f11fbb2535fd38f1ce88b5",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_continuous_job.py": "56ed311229ee2217c8d8d793f506db88654ba78052dfc7bd9113a48c2d7b9340"
+  },
+  "inputs": {
+    "/home/aivill/toolpath/data/26M4230D_F03/nc data/금요일무인/A50.H": "e21e880bff7980d78e4544f31d6629ab661fe730dcc338cbc1358e5820e37137",
+    "/home/aivill/toolpath/data/26M4230D_F03/가감속 계산 data/nc_data_analysis_compact_colored_20261109/파일별/FORCE/금요일무인/A50/toolpath_colored_compact.igs": "f95566e04f572622b6bc5099627a77099125be7ee2fb82f2760a8f9d52848de4",
+    "/home/aivill/toolpath/analysis/26M4230D_F03/nc data/금요일무인/A50/A50.H_nc_blocks.csv": "953c6884eb02fc7734e6e9ad67d4e04aa399f0a480f3a12abcb898b9466f81c0",
+    "/home/aivill/toolpath/analysis/26M4230D_F03/nc data/금요일무인/A50/A50.H_nc_events.csv": "e190093fe209cddbe835ce0f3b8535797d625c8836666c1bbba48e1ae5e87f0c",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M4230D_F03/run_001/telemetry/bell_runtime_windows.csv": "f4e35b6e956bbcfcac9647bd8e390925584dc86654b46748f0b748ee1b205c4e",
+    "/home/aivill/toolpath/bell/test/bell_continuous/bell_continuous_26M4230D_F03_v06/program_comparison.csv": "63e4acca5fdfa00639429a67a8ffbc324ad46831484bc4a96573071cb3bc371d",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M4230D_F03/run_001/estimate/match_blocks/금요일무인/A50.H_bell_blocks.csv": "c15a89065fe5d27b5bbe3e9c22f76a0e125419c7f34cb01852349b2960773ec3"
+  }
+}

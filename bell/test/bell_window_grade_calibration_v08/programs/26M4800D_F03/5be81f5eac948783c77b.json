@@ -1,0 +1,19 @@
+{
+  "work_order": "26M4800D_F03",
+  "program_id": "FORCE/살제거/A27.H",
+  "code": {
+    "/home/aivill/toolpath/code/06_bell/compare_bell_window_grade_calibration.py": "fde38fb2bf464c080735a228a6e41950768e00e6c5f7017cf231db09cba3ca1d",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_time.py": "a78bddf913252811ce3cc17e860448e3798752eea3238cd90bbbf40f780d0369",
+    "/home/aivill/toolpath/code/06_bell/trace_3210_continuous_windows.py": "8807b39740a3707206152ef18731f5128891829d40f11fbb2535fd38f1ce88b5",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_continuous_job.py": "56ed311229ee2217c8d8d793f506db88654ba78052dfc7bd9113a48c2d7b9340"
+  },
+  "inputs": {
+    "/home/aivill/toolpath/data/26M4800D_F03/nc data/FORCE/살제거/A27.H": "56903b2c31600dfb5670c2c40df7f3a903a1fbf29c23bfb002048806ee79d953",
+    "/home/aivill/toolpath/data/26M4800D_F03/가감속 계산 data/nc_data_analysis_compact_colored_20261202/파일별/FORCE/살제거/A27/toolpath_colored_compact.igs": "9ad3119ba975c4278215c4ec91ab65466e34a1dc5081ef86d89232d870f81095",
+    "/home/aivill/toolpath/analysis/26M4800D_F03/nc data/FORCE/살제거/A27/A27.H_nc_blocks.csv": "ace22d04c6996610255e45b207605cba313a8171c458c896b4ba1dbeb8f57bb2",
+    "/home/aivill/toolpath/analysis/26M4800D_F03/nc data/FORCE/살제거/A27/A27.H_nc_events.csv": "d28fcc0b751f24c4a834d32f64ec8efc7d8bb960ea6a0ac5cb11f092c44b246f",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M4800D_F03/run_001/telemetry/bell_runtime_windows.csv": "f5a5c0ca52dc35d483030080918ae176a72c6612eea00e0b3da6d0eebb6d9276",
+    "/home/aivill/toolpath/bell/test/bell_continuous/bell_continuous_26M4800D_F03_v06/program_comparison.csv": "c1ed2d0eb6542157cda78b6b1acde0079a523f23b664543117507187409a1757",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M4800D_F03/run_001/estimate/match_blocks/FORCE/살제거/A27.H_bell_blocks.csv": "1d2431943e1d2e5c5988d1c3d7e2ae48cc3e56a4313d9e8049da305cba479856"
+  }
+}

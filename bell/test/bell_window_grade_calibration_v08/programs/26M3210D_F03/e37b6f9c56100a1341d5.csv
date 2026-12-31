@@ -1,0 +1,2 @@
+﻿work_order,program_id,cycle_no,start_label,end_label,actual_seconds,bell_seconds,sample_count,igs_points_total,igs_points_excluded,igs_ambiguous_candidates,igs_coordinate_mode,igs_raw_matches,igs_rotated_matches,normal_distance_ratio,moderate_distance_ratio,strong_distance_ratio,severe_distance_ratio,rapid_distance_ratio
+26M3210D_F03,보정/S56.H,1,79,125,15.0,5.653155092201693,1,48,44,31,raw,2,0,0.0,0.0,0.0,1.0,0.0

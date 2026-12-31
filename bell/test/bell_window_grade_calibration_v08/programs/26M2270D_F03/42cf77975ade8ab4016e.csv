@@ -1,0 +1,6 @@
+﻿work_order,program_id,cycle_no,start_label,end_label,actual_seconds,bell_seconds,sample_count,igs_points_total,igs_points_excluded,igs_ambiguous_candidates,igs_coordinate_mode,igs_raw_matches,igs_rotated_matches,normal_distance_ratio,moderate_distance_ratio,strong_distance_ratio,severe_distance_ratio,rapid_distance_ratio
+26M2270D_F03,부분보정/SS96.H,1,79,1363,61.0,79.663049083744,89,5199,4487,3258,raw,356,0,0.0,0.0,0.3502352357566543,0.6497647642433456,0.0
+26M2270D_F03,부분보정/SS96.H,1,1363,2618,61.0,76.15644868086882,85,5199,4487,3258,raw,356,0,0.0,0.0,0.0,1.0,0.0
+26M2270D_F03,부분보정/SS96.H,1,2618,3863,60.0,81.17916535965725,87,5199,4487,3258,raw,356,0,0.0,0.0,0.005095635885854559,0.005013781803067592,0.9898905823110778
+26M2270D_F03,부분보정/SS96.H,1,3863,5111,60.0,75.66576539292407,84,5199,4487,3258,raw,356,0,0.0,0.0,0.0,1.0,0.0
+26M2270D_F03,부분보정/SS96.H,1,5111,5247,6.0,8.136798649382172,9,5199,4487,3258,raw,356,0,0.0,0.0,0.0,1.0,0.0

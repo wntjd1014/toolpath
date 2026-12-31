@@ -1,0 +1,19 @@
+{
+  "work_order": "26M4230D_F03",
+  "program_id": "TB4/A26.H",
+  "code": {
+    "/home/aivill/toolpath/code/06_bell/compare_bell_window_grade_calibration.py": "fde38fb2bf464c080735a228a6e41950768e00e6c5f7017cf231db09cba3ca1d",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_time.py": "a78bddf913252811ce3cc17e860448e3798752eea3238cd90bbbf40f780d0369",
+    "/home/aivill/toolpath/code/06_bell/trace_3210_continuous_windows.py": "8807b39740a3707206152ef18731f5128891829d40f11fbb2535fd38f1ce88b5",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_continuous_job.py": "56ed311229ee2217c8d8d793f506db88654ba78052dfc7bd9113a48c2d7b9340"
+  },
+  "inputs": {
+    "/home/aivill/toolpath/data/26M4230D_F03/nc data/TB4/A26.H": "0c28a332b698cfd77e90c48a99743b273d13e2b3c381234dcdc64aa8b9007263",
+    "/home/aivill/toolpath/data/26M4230D_F03/가감속 계산 data/nc_data_analysis_compact_colored_20261109/파일별/FORCE/TB4/A26/toolpath_colored_compact.igs": "917af33e0e7185278644f462dad18e99d5047256d46ced180faa5b3241a1811d",
+    "/home/aivill/toolpath/analysis/26M4230D_F03/nc data/TB4/A26/A26.H_nc_blocks.csv": "5f7480b36e1cb98defb8b2fcc63f79ebbadde9b1439fd61f06c7946b1b613677",
+    "/home/aivill/toolpath/analysis/26M4230D_F03/nc data/TB4/A26/A26.H_nc_events.csv": "7a08e03a60285070cef0453152c1143f5fa29b89ed9eae8ff2430cfdd8f01607",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M4230D_F03/run_001/telemetry/bell_runtime_windows.csv": "f4e35b6e956bbcfcac9647bd8e390925584dc86654b46748f0b748ee1b205c4e",
+    "/home/aivill/toolpath/bell/test/bell_continuous/bell_continuous_26M4230D_F03_v06/program_comparison.csv": "63e4acca5fdfa00639429a67a8ffbc324ad46831484bc4a96573071cb3bc371d",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M4230D_F03/run_001/estimate/match_blocks/TB4/A26.H_bell_blocks.csv": "7c70eae4232ad2afc750f885263f9722044ba112252433c63321f6b7439a4810"
+  }
+}

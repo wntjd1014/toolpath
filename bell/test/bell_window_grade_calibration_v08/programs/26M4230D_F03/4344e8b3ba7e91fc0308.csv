@@ -1,0 +1,3 @@
+﻿work_order,program_id,cycle_no,start_label,end_label,actual_seconds,bell_seconds,sample_count,igs_points_total,igs_points_excluded,igs_ambiguous_candidates,igs_coordinate_mode,igs_raw_matches,igs_rotated_matches,normal_distance_ratio,moderate_distance_ratio,strong_distance_ratio,severe_distance_ratio,rapid_distance_ratio
+26M4230D_F03,3축정삭/S42.H,2,73,383,60.0,27.649738480286114,16,592,502,326,raw,45,45,0.0,0.08798863683556807,0.0771691070344195,0.10355215152929118,0.7312901046007213
+26M4230D_F03,3축정삭/S42.H,2,383,643,48.0,25.07269251837921,25,592,502,326,raw,45,45,0.01567349847118765,0.0943215425679867,0.1480401447830824,0.08562057248659337,0.6563442416911499

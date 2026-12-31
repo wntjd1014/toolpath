@@ -1,0 +1,14 @@
+﻿work_order,program_id,reason,detail,candidate_windows,comparable_windows
+26M3210D_F03,16R2/SR2.H,igs_analysis_failed,후보의 전체 표본 halo가 NC 범위를 벗어남,326,0
+26M3210D_F03,16R2/SR3.H,igs_analysis_failed,후보의 전체 표본 halo가 NC 범위를 벗어남,371,0
+26M3210D_F03,16R2/SR4.H,igs_analysis_failed,후보의 전체 표본 halo가 NC 범위를 벗어남,440,0
+26M3210D_F03,16R2/SR5.H,igs_analysis_failed,후보의 전체 표본 halo가 NC 범위를 벗어남,32,0
+26M3210D_F03,16R2/SR7.H,igs_analysis_failed,후보의 전체 표본 halo가 NC 범위를 벗어남,32,0
+26M3210D_F03,보정/S59.H,igs_analysis_failed,새 엔진 지원 범위 밖의 NC입니다: preset 또는 단일 수직 운동 범위 불일치; 경사 구간 사이 설정/이동 미지원,1,0
+26M3210D_F03,보정/S61.H,igs_analysis_failed,새 엔진 지원 범위 밖의 NC입니다: preset 또는 단일 수직 운동 범위 불일치; 경사 구간 사이 설정/이동 미지원,1,0
+26M3710Z_F03,FORCE/16R2/SR2.H,igs_analysis_failed,끝에 잘리는 마지막 중점 표본은 미지원,278,0
+26M3710Z_F03,FORCE/16R2/SR3.H,igs_analysis_failed,후보의 전체 표본 halo가 NC 범위를 벗어남,255,0
+26M3710Z_F03,FORCE/16R2/SR4.H,igs_analysis_failed,끝에 잘리는 마지막 중점 표본은 미지원,300,0
+26M3210D_F03,P/P33.H,igs_samples_unmatched,"유일하게 매칭된 IGS 구간이 없습니다. {'igs_points_total': 36992, 'igs_points_excluded': 36992, 'igs_ambiguous_candidates': 0, 'igs_coordinate_mode': 'unmatched', 'igs_raw_matches': 0, 'igs_rotated_matches': 0}",44,0
+26M3210D_F03,P/P38.H,igs_samples_unmatched,"유일하게 매칭된 IGS 구간이 없습니다. {'igs_points_total': 33974, 'igs_points_excluded': 33974, 'igs_ambiguous_candidates': 0, 'igs_coordinate_mode': 'unmatched', 'igs_raw_matches': 0, 'igs_rotated_matches': 0}",23,0
+26M3210D_F03,보정/P51.H,igs_samples_unmatched,"유일하게 매칭된 IGS 구간이 없습니다. {'igs_points_total': 39852, 'igs_points_excluded': 39852, 'igs_ambiguous_candidates': 19926, 'igs_coordinate_mode': 'unmatched', 'igs_raw_matches': 0, 'igs_rotated_matches': 0}",96,0

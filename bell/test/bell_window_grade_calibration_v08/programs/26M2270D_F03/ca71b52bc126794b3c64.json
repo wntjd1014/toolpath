@@ -1,0 +1,19 @@
+{
+  "work_order": "26M2270D_F03",
+  "program_id": "살제거/S20.H",
+  "code": {
+    "/home/aivill/toolpath/code/06_bell/compare_bell_window_grade_calibration.py": "fde38fb2bf464c080735a228a6e41950768e00e6c5f7017cf231db09cba3ca1d",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_time.py": "a78bddf913252811ce3cc17e860448e3798752eea3238cd90bbbf40f780d0369",
+    "/home/aivill/toolpath/code/06_bell/trace_3210_continuous_windows.py": "8807b39740a3707206152ef18731f5128891829d40f11fbb2535fd38f1ce88b5",
+    "/home/aivill/toolpath/code/06_bell/estimate_bell_continuous_job.py": "56ed311229ee2217c8d8d793f506db88654ba78052dfc7bd9113a48c2d7b9340"
+  },
+  "inputs": {
+    "/home/aivill/toolpath/data/26M2270D_F03/nc data/살제거/S20.H": "638f091ff1bb505e5c33244e3429926f1eff6036ced411ac46d3ba77cf1817e4",
+    "/home/aivill/toolpath/data/26M2270D_F03/가감속 계산 data/nc_data_analysis_compact_colored_20260827/파일별/살제거/S20/toolpath_colored_compact.igs": "d16bfb14aaf2c645e0b584d1194097d243b7aa2baf8e770c030d93cc8616abee",
+    "/home/aivill/toolpath/analysis/26M2270D_F03/nc data/살제거/S20/S20.H_nc_blocks.csv": "d6e14a309e0f125da58ddfdbf2012f56efc33cfe529d76d3b4cc47bdde4a2e94",
+    "/home/aivill/toolpath/analysis/26M2270D_F03/nc data/살제거/S20/S20.H_nc_events.csv": "854bbfca5129ac216957d87c52d8c4e73fd24cc70699322e7f6b94ff898b0831",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M2270D_F03/run_001/telemetry/bell_runtime_windows.csv": "7ddfec183f2b0f00842e83fa941e7a7f8a78e56597b53098d1b29b5209e4e5cc",
+    "/home/aivill/toolpath/bell/test/bell_continuous/bell_continuous_26M2270D_F03_v06/program_comparison.csv": "fffb3264c73d7160eb22ddaf88137e17dfe7ce39d498b363fb96022d3b77ba07",
+    "/home/aivill/toolpath/bell/test/bell_corner_supplier_v06/corner_1.0/26M2270D_F03/run_001/estimate/match_blocks/살제거/S20.H_bell_blocks.csv": "8486d6c5da8dff61b8dd6ec1a88caee98fc20cbe8cd60aa73749ccc02e19f8b7"
+  }
+}

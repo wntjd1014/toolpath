@@ -1,0 +1,3 @@
+﻿work_order,program_id,cycle_no,start_label,end_label,actual_seconds,bell_seconds,sample_count,igs_points_total,igs_points_excluded,igs_ambiguous_candidates,igs_coordinate_mode,igs_raw_matches,igs_rotated_matches,normal_distance_ratio,moderate_distance_ratio,strong_distance_ratio,severe_distance_ratio,rapid_distance_ratio
+26M4800D_F03,FORCE/S/S53.H,1,73,620,60.0,25.702757983158442,21,840,778,628,raw,31,31,0.014937746113931909,0.001977327323902797,0.015457170263837607,0.00038270555793964804,0.967245050740388
+26M4800D_F03,FORCE/S/S53.H,1,620,911,15.0,12.557825861267705,9,840,778,628,raw,31,31,0.0,0.316477239616941,0.07035474629573459,0.0009653668870590339,0.6122026472002653
